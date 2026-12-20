@@ -38,30 +38,30 @@ export function roomFromLocation(): string | null {
   return normalizeRoomCode(location.href);
 }
 
-const TOKENS_KEY = 'relay-tokens';
-const TOKENS_KEPT = 20;
-const memoryTokens: Record<string, string> = {};
+const TOKEN_KEY = 'relay-token';
+let memoryToken: string | null = null;
 
-/** This device's relay token for room+role: 128 random bits, base64url, kept in localStorage so reloads can re-join. */
-export function relayToken(room: string, role: 'host' | 'client'): string {
-  const key = `${room}:${role}`;
-  let tokens: Record<string, string> = {};
-  try {
-    tokens = JSON.parse(localStorage.getItem(TOKENS_KEY) ?? '{}') ?? {};
-  } catch {
-    tokens = memoryTokens; // storage disabled or corrupt: keep the token for this page's lifetime at least
-  }
-  const known = tokens[key] ?? memoryTokens[key];
-  if (typeof known === 'string') return known;
+/**
+ * This device's relay token: 128 random bits, base64url, kept in localStorage so reloads re-join their seat. One token per
+ * device (not per room), created at startup, so two tabs joining at once cannot mint different ones.
+ */
+export function relayToken(): string {
+  const stored = (): string | null => {
+    try {
+      return localStorage.getItem(TOKEN_KEY);
+    } catch {
+      return null; // storage disabled: the in-memory token covers this page's lifetime
+    }
+  };
+  const known = stored() ?? memoryToken;
+  if (known) return (memoryToken = known);
   const bytes = crypto.getRandomValues(new Uint8Array(16));
-  const token = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  memoryTokens[key] = token;
-  // Oldest rooms first (insertion order); expired rooms' tokens are useless, so keep only the latest few.
-  const kept = Object.entries({ ...tokens, [key]: token }).slice(-TOKENS_KEPT);
+  memoryToken = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   try {
-    localStorage.setItem(TOKENS_KEY, JSON.stringify(Object.fromEntries(kept)));
+    localStorage.setItem(TOKEN_KEY, memoryToken);
   } catch {
-    // quota or disabled storage: the in-memory copy still covers relay retries on this page
+    // quota or disabled storage
   }
-  return token;
+  // Another tab may have written first: everyone adopts what is stored.
+  return (memoryToken = stored() ?? memoryToken);
 }

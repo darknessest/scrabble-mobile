@@ -19,7 +19,11 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE).map((k) => caches.delete(k))))
+      // Keep the newest previous build: tabs still running it keep loading its lazy chunks (the endgame worker) offline.
+      .then((keys) => {
+        const old = keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE).sort(); // versions sort by build time
+        return Promise.all(old.slice(0, -1).map((k) => caches.delete(k)));
+      })
       .then(() => self.clients.claim()),
   );
 });
@@ -38,6 +42,8 @@ self.addEventListener('fetch', (event) => {
   }
   const url = new URL(request.url);
   if (PRECACHED.has(url.origin + url.pathname)) event.respondWith(fromCache(url.origin + url.pathname, request));
+  // An older build's file (a tab opened before the update): serve it from that build's cache.
+  else if (url.origin === self.location.origin) event.respondWith(caches.match(request).then((hit) => hit ?? fetch(request)));
 });
 
 async function fromCache(key, request) {

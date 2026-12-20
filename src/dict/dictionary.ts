@@ -79,18 +79,27 @@ async function readMeta(key: DictKey): Promise<DictMeta | null> {
 /**
  * Converts the previous app's copy of this dictionary, parked by the IndexedDB upgrade, so an offline first run keeps it.
  * That app stored the downloaded entry array as a JSON string; its plain-text fallback lists are not dictionaries and are
- * dropped. Any failure just leaves the dictionary missing, to be downloaded again.
+ * dropped. Unreadable data is dropped; a failed write keeps the parked copy for the next read to retry.
  */
 async function adoptLegacy(key: DictKey): Promise<DictMeta | null> {
   const legacyKey = LEGACY_DICT_PREFIX + key;
   const raw = await idbGet<unknown>('dicts', legacyKey);
   if (raw === undefined) return null;
-  let meta: DictMeta | null = null;
+  let words: Set<string> | null = null;
   try {
-    const words = flatten(typeof raw === 'string' ? JSON.parse(raw) : raw, LANGUAGE[key]);
-    if (words.size > 0) meta = await store(key, words);
+    words = flatten(typeof raw === 'string' ? JSON.parse(raw) : raw, LANGUAGE[key]);
   } catch (err) {
     console.warn(`[dict] dropping the previous app's ${key}`, err);
+  }
+  let meta: DictMeta | null = null;
+  if (words?.size) {
+    try {
+      meta = await store(key, words);
+    } catch (err) {
+      // Keep the parked copy (e.g. quota): the next read retries the conversion.
+      console.warn(`[dict] could not convert the previous app's ${key}`, err);
+      return null;
+    }
   }
   await idbDelete('dicts', legacyKey).catch(() => undefined);
   return meta;

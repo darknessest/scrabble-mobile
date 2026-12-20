@@ -8,6 +8,7 @@ import { clearSnapshot, loadSnapshot, saveSnapshot } from './storage/persist';
 import { mountUi } from './ui/index';
 
 const relayUrl = import.meta.env.VITE_RELAY_URL;
+if (relayUrl) relayToken(); // minted at startup, before any tab can join
 
 const app = createApp({
   version: __APP_VERSION__,
@@ -17,7 +18,7 @@ const app = createApp({
   },
   storage: { save: saveSnapshot, load: loadSnapshot, clear: clearSnapshot },
   net: {
-    relay: relayUrl ? (room, role, log) => createRelayLink({ relayUrl, room, role, token: relayToken(room, role), log }) : null,
+    relay: relayUrl ? (room, role, log) => createRelayLink({ relayUrl, room, role, token: relayToken(), log }) : null,
     manualHost: (log) => createManualHost({ log }),
     manualClient: (offerCode, log) => createManualClient(offerCode, { log }),
     newRoomCode,

@@ -206,6 +206,14 @@ export function applyAction(state: GameState, actor: PlayerId, action: Action, w
   return { ok: true, state: next };
 }
 
+/** Ends a game whose scoreless streak already reached the limit (a migrated save can arrive that way). */
+export function endIfScoreless(state: GameState): GameState {
+  if (state.ended || state.scorelessTurns < 2 * state.players.length) return state;
+  const next = structuredClone(state);
+  finish(next, 'scoreless_turns', null);
+  return next;
+}
+
 /** Ends the game because nobody can move (reported by the endgame scan). */
 export function endNoMoves(state: GameState): GameState {
   if (state.ended) return state;

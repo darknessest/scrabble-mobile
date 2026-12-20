@@ -69,8 +69,8 @@ the exports listed below.
   (removes every saved copy).
 - `platform/sw.ts` + `public/sw.js` (generated precache list via a Vite plugin): `registerServiceWorker(onUpdateReady)`, `applyUpdate()`.
   The whole build, including the worker chunk, is precached on first load. The shell is cache-first. A new version waits until the
-  user applies it (there is no unregister-and-reload button). Once a new version takes control (applied in any tab), every open
-  tab reloads onto it; `pagehide` saves the game first.
+  user applies it (there is no unregister-and-reload button); the tab that applies it reloads. The newest previous build's cache
+  is kept and serves same-origin misses, so other tabs still on that build keep loading its lazy chunks offline.
 
 ## Networking (src/net, relay/)
 
@@ -86,7 +86,7 @@ the exports listed below.
 - `sdpCodec.ts`: compact offer and answer codes (ufrag, pwd, fingerprint, setup role, candidates), about 100–150 characters, rebuilt
   into a valid data-channel SDP on the other side.
 - `room.ts`: `newRoomCode()`, `normalizeRoomCode(input)` (null for malformed input), `joinUrl(room)`, `roomFromLocation()`,
-  `relayToken(room, role)` (128 random bits, base64url, kept in `localStorage` under `relay-tokens` for the latest 20 rooms). Codes
+  `relayToken()` (one per device: 128 random bits, base64url, kept in `localStorage` under `relay-token`, created at startup). Codes
   are 6 characters of Crockford base32, shown as `K7Q-XM2`.
 - `qr.ts`: `qrDataUrl(text)` and `scanFrames(video, onCode)`, which uses BarcodeDetector when available and falls back to a
   throttled, downscaled jsQR scan.
