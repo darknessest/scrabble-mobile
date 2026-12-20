@@ -4,7 +4,7 @@
  * Builds the dictionaries from the raw sources in scripts/data/raw (see download-dicts.js):
  *   en.json         SOWPODS
  *   ru.json         OpenRussian lemmas plus every inflected form
- *   ru-strict.json  OpenRussian lemmas; nouns also get their nominative plural
+ *   ru-strict.json  OpenRussian lemmas; nouns also get their nominative plurals
  *
  * Output: a JSON array of { word, pos?, plural?, forms? } entries, uppercase, 2-15 letters.
  * The app flattens word/plural/base/forms into one word list.
@@ -78,26 +78,29 @@ const FORM_COLUMNS = {
   other: null,
 };
 
-/**
- * A CSV cell holds one form or several alternatives ("то'й, то'ю"), with ' or U+0301 as stress marks.
- * Returns the valid uppercase words in it.
- */
-function cellWords(cell) {
+const RU_WORD = /^[А-ЯЁ]{2,15}$/;
+
+/** A CSV cell holds one form or several alternatives ("то'й, то'ю"), with ' or U+0301 as stress marks. */
+function cellParts(cell) {
   if (!cell) return [];
-  return cell
-    .split(/[,;]/)
-    .map((part) => part.replace(/'|\u0301/g, '').trim().toUpperCase())
-    .filter((w) => /^[А-ЯЁ]{2,15}$/.test(w));
+  return cell.split(/[,;]/).map((part) => part.replace(/'|\u0301/g, '').trim().toUpperCase());
+}
+
+/** The playable uppercase words in a cell. */
+function cellWords(cell) {
+  return cellParts(cell).filter((w) => RU_WORD.test(w));
 }
 
 /**
- * Full: the lemma plus every form column of its file. Strict: the lemma, and for nouns the nominative plural.
- * Hyphenated or multi-word entries are skipped: they cannot be played.
+ * Full: the lemma plus every form column of its file. Strict: the lemma, and for nouns every nominative plural.
+ * Hyphenated or multi-word entries are skipped: they cannot be played. Each word is checked on its own, so a lemma
+ * longer than 15 letters still contributes the forms that fit (АБСОЛЮТИЗИРУЕТ of АБСОЛЮТИЗИРОВАТЬ).
  */
 async function parseRussianFile(file, pos, strict) {
   const filePath = path.join(RAW_DIR, `ru-${file}.csv`);
   if (!fs.existsSync(filePath)) throw new Error(`OpenRussian file not found: ${filePath}`);
 
+  // Keyed by lemma; `words` holds the playable plurals and forms other than the lemma, in column order.
   const dict = new Map();
   let header = null;
   for await (const line of lines(filePath)) {
@@ -109,19 +112,16 @@ async function parseRussianFile(file, pos, strict) {
       }
       continue;
     }
-    const lemma = cellWords(cells[0]);
-    if (lemma.length !== 1 || RU_EXCLUDED.has(lemma[0])) continue;
+    const lemma = cellParts(cells[0]);
+    if (lemma.length !== 1 || !/^[А-ЯЁ]+$/.test(lemma[0]) || RU_EXCLUDED.has(lemma[0])) continue;
     const [word] = lemma;
 
-    const entry = dict.get(word) ?? { word, pos: [pos] };
-    const plural = pos === 'noun' ? cellWords(cells[header.indexOf('pl_nom')]).find((w) => w !== word) : undefined;
-    if (plural && !entry.plural) entry.plural = plural;
+    const entry = dict.get(word) ?? { lemma: word, pos: [pos], plurals: new Set(), forms: new Set() };
+    if (pos === 'noun') for (const w of cellWords(cells[header.indexOf('pl_nom')])) if (w !== word) entry.plurals.add(w);
     if (!strict && FORM_COLUMNS[pos]) {
-      const forms = new Set(entry.forms);
       header.forEach((name, i) => {
-        if (FORM_COLUMNS[pos].test(name)) for (const w of cellWords(cells[i])) if (w !== word) forms.add(w);
+        if (FORM_COLUMNS[pos].test(name)) for (const w of cellWords(cells[i])) if (w !== word) entry.forms.add(w);
       });
-      if (forms.size > 0) entry.forms = [...forms];
     }
     dict.set(word, entry);
   }
@@ -138,12 +138,31 @@ async function parseRussian(strict) {
         continue;
       }
       existing.pos = [...new Set([...existing.pos, ...entry.pos])];
-      existing.plural ??= entry.plural;
-      if (entry.forms) existing.forms = [...new Set([...(existing.forms ?? []), ...entry.forms])];
+      for (const w of entry.plurals) existing.plurals.add(w);
+      for (const w of entry.forms) existing.forms.add(w);
     }
   }
-  console.log(`✓ ${strict ? 'ru-strict' : 'ru'}: ${merged.size} lemmas`);
-  return merged;
+  const dict = new Map();
+  for (const e of merged.values()) {
+    const entry = toEntry(e);
+    if (entry) dict.set(e.lemma, entry);
+  }
+  console.log(`✓ ${strict ? 'ru-strict' : 'ru'}: ${dict.size} entries`);
+  return dict;
+}
+
+/**
+ * { word, pos, plural?, forms? }: `plural` is the first nominative plural, `forms` everything else. A lemma that does not
+ * fit the board is replaced as `word` by its first playable plural or form; a lemma with no playable word is dropped.
+ */
+function toEntry({ lemma, pos, plurals, forms }) {
+  const rest = [...new Set([...plurals, ...forms])];
+  const word = RU_WORD.test(lemma) ? lemma : rest.shift();
+  if (!word) return null;
+  const entry = { word, pos };
+  if (word === lemma && plurals.size > 0) entry.plural = rest.shift();
+  if (rest.length > 0) entry.forms = rest;
+  return entry;
 }
 
 function save(name, dict) {

@@ -12,7 +12,14 @@ export function newRoomCode(): string {
 /** Accepts a typed code in any case and spacing, or a join URL. Returns 'K7Q-XM2' or null. */
 export function normalizeRoomCode(input: string): string | null {
   const fromUrl = ROOM_PARAM.exec(input);
-  const raw = fromUrl ? decodeURIComponent(fromUrl[1]) : input;
+  let raw = input;
+  if (fromUrl) {
+    try {
+      raw = decodeURIComponent(fromUrl[1]);
+    } catch {
+      return null; // malformed percent-encoding, e.g. '#room=%E0%A4%A'
+    }
+  }
   const chars = raw
     .toUpperCase()
     .replace(/[\s-]/g, '')
@@ -29,4 +36,32 @@ export function joinUrl(room: string): string {
 
 export function roomFromLocation(): string | null {
   return normalizeRoomCode(location.href);
+}
+
+const TOKENS_KEY = 'relay-tokens';
+const TOKENS_KEPT = 20;
+const memoryTokens: Record<string, string> = {};
+
+/** This device's relay token for room+role: 128 random bits, base64url, kept in localStorage so reloads can re-join. */
+export function relayToken(room: string, role: 'host' | 'client'): string {
+  const key = `${room}:${role}`;
+  let tokens: Record<string, string> = {};
+  try {
+    tokens = JSON.parse(localStorage.getItem(TOKENS_KEY) ?? '{}') ?? {};
+  } catch {
+    tokens = memoryTokens; // storage disabled or corrupt: keep the token for this page's lifetime at least
+  }
+  const known = tokens[key] ?? memoryTokens[key];
+  if (typeof known === 'string') return known;
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  const token = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  memoryTokens[key] = token;
+  // Oldest rooms first (insertion order); expired rooms' tokens are useless, so keep only the latest few.
+  const kept = Object.entries({ ...tokens, [key]: token }).slice(-TOKENS_KEPT);
+  try {
+    localStorage.setItem(TOKENS_KEY, JSON.stringify(Object.fromEntries(kept)));
+  } catch {
+    // quota or disabled storage: the in-memory copy still covers relay retries on this page
+  }
+  return token;
 }

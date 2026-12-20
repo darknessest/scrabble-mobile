@@ -154,7 +154,8 @@ export function applyAction(state: GameState, actor: PlayerId, action: Action, w
     next.racks[player] = rack;
     next.scores[player] += evaluation.score;
     next.moveNumber += 1;
-    next.scorelessTurns = 0;
+    // A zero-point move (blanks only) is a scoreless turn too.
+    next.scorelessTurns = evaluation.score === 0 ? next.scorelessTurns + 1 : 0;
     const played = evaluation.words.map((w) => w.word);
     next.lastMove = { player, moveNumber: next.moveNumber, cells: evaluation.cells, words: played, score: evaluation.score };
     next.history.push({
@@ -170,6 +171,7 @@ export function applyAction(state: GameState, actor: PlayerId, action: Action, w
     next.currentPlayer = following(next, player);
     // The rack can only stay empty after drawing when the bag is empty too.
     if (rack.length === 0) finish(next, 'out_of_tiles', player);
+    else if (next.scorelessTurns >= 2 * next.players.length) finish(next, 'scoreless_turns', null);
     return { ok: true, state: next, evaluation };
   }
 

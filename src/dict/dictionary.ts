@@ -3,7 +3,7 @@
 
 import type { Language, RuVariant, WordList } from '../core/types';
 import type { DictKey } from '../app/types';
-import { idbGet, idbPut } from '../storage/db';
+import { idbDelete, idbGet, idbPut, LEGACY_DICT_PREFIX } from '../storage/db';
 
 /** Bumped whenever the stored word format changes; older entries count as missing and are downloaded again. */
 const FORMAT = 2;
@@ -30,6 +30,7 @@ export type DictProgress = (loaded: number, total: number | null) => void;
 
 const inMemory = new Map<DictKey, LoadedDict>();
 const inFlight = new Map<DictKey, Promise<LoadedDict>>();
+const adopting = new Map<DictKey, Promise<DictMeta | null>>();
 
 export function dictKeyFor(language: Language, ruVariant: RuVariant): DictKey {
   if (language === 'en') return 'en';
@@ -66,7 +67,33 @@ export async function loadWordArray(key: DictKey): Promise<string[] | null> {
 
 async function readMeta(key: DictKey): Promise<DictMeta | null> {
   const meta = await idbGet<DictMeta>('dicts', `${key}:meta`);
-  return meta?.format === FORMAT ? meta : null;
+  if (meta?.format === FORMAT) return meta;
+  let pending = adopting.get(key);
+  if (!pending) {
+    pending = adoptLegacy(key).finally(() => adopting.delete(key));
+    adopting.set(key, pending);
+  }
+  return pending;
+}
+
+/**
+ * Converts the previous app's copy of this dictionary, parked by the IndexedDB upgrade, so an offline first run keeps it.
+ * That app stored the downloaded entry array as a JSON string; its plain-text fallback lists are not dictionaries and are
+ * dropped. Any failure just leaves the dictionary missing, to be downloaded again.
+ */
+async function adoptLegacy(key: DictKey): Promise<DictMeta | null> {
+  const legacyKey = LEGACY_DICT_PREFIX + key;
+  const raw = await idbGet<unknown>('dicts', legacyKey);
+  if (raw === undefined) return null;
+  let meta: DictMeta | null = null;
+  try {
+    const words = flatten(typeof raw === 'string' ? JSON.parse(raw) : raw, LANGUAGE[key]);
+    if (words.size > 0) meta = await store(key, words);
+  } catch (err) {
+    console.warn(`[dict] dropping the previous app's ${key}`, err);
+  }
+  await idbDelete('dicts', legacyKey).catch(() => undefined);
+  return meta;
 }
 
 function shared(key: DictKey, load: () => Promise<LoadedDict>): Promise<LoadedDict> {
@@ -104,14 +131,20 @@ async function download(key: DictKey, onProgress?: DictProgress): Promise<Loaded
   if (words.size === 0) throw new Error(`Dictionary ${key}: no words`);
 
   try {
-    // Words first, metadata last: the metadata record is what marks the dictionary as present.
-    await idbPut('dicts', key, [...words].join('\n'));
-    await idbPut('dicts', `${key}:meta`, { format: FORMAT, words: words.size, savedAt: Date.now() } satisfies DictMeta);
+    await store(key, words);
   } catch (err) {
     // The game can still use the downloaded list this session; it is fetched again next time.
     console.warn(`[dict] could not store ${key}`, err);
   }
   return words;
+}
+
+/** Words first, metadata last: the metadata record is what marks the dictionary as present. */
+async function store(key: DictKey, words: Set<string>): Promise<DictMeta> {
+  const meta: DictMeta = { format: FORMAT, words: words.size, savedAt: Date.now() };
+  await idbPut('dicts', key, [...words].join('\n'));
+  await idbPut('dicts', `${key}:meta`, meta);
+  return meta;
 }
 
 interface Entry {

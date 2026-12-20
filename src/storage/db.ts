@@ -8,13 +8,21 @@ export type StoreName = (typeof STORES)[number];
 
 /** Key in 'kv' under which the upgrade parks the previous app's 'last-session' record for persist.ts to migrate. */
 export const LEGACY_SESSION_KEY = 'legacy:last-session';
+/** Prefix of the keys in 'dicts' under which the upgrade parks the previous app's dictionaries for dictionary.ts to convert. */
+export const LEGACY_DICT_PREFIX = 'legacy:';
+const LEGACY_DICT_KEYS = ['en', 'ru', 'ru-strict'];
 
 let opening: Promise<IDBDatabase> | null = null;
+/** Cleared after an upgrade that carried dictionaries failed, so the retry keeps only the saved game. */
+let carryDicts = true;
 
 function openDb(): Promise<IDBDatabase> {
   opening ??= new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => upgrade(req.result, req.transaction!);
+    let carried = false;
+    req.onupgradeneeded = () => {
+      carried = upgrade(req.result, req.transaction!, carryDicts);
+    };
     req.onsuccess = () => {
       const db = req.result;
       const forget = () => {
@@ -27,6 +35,13 @@ function openDb(): Promise<IDBDatabase> {
     };
     req.onerror = () => {
       opening = null;
+      if (carried) {
+        // The aborted upgrade left the old database untouched: try again without the dictionaries.
+        console.warn('[db] upgrade with dictionaries failed, retrying without them', req.error);
+        carryDicts = false;
+        resolve(openDb());
+        return;
+      }
       reject(req.error);
     };
     // Another tab still has an older version open. Not fatal: the open completes once that tab closes its connection.
@@ -35,26 +50,29 @@ function openDb(): Promise<IDBDatabase> {
   return opening;
 }
 
-function upgrade(db: IDBDatabase, tx: IDBTransaction): void {
+/** Returns whether it copied the previous app's dictionaries. */
+function upgrade(db: IDBDatabase, tx: IDBTransaction, withDicts: boolean): boolean {
   for (const name of STORES) {
     if (!db.objectStoreNames.contains(name)) db.createObjectStore(name);
   }
-  const dropLegacyStores = () => {
-    for (const name of Array.from(db.objectStoreNames)) {
-      if (!(STORES as readonly string[]).includes(name)) db.deleteObjectStore(name);
-    }
+  // Version 3 kept 'dictionaries', 'snapshots' and 'operationLog'. The saved game and the downloaded dictionaries are
+  // parked as they are (persist.ts and dictionary.ts convert them on first read), then the old stores are dropped.
+  const legacyStores = Array.from(db.objectStoreNames).filter((name) => !(STORES as readonly string[]).includes(name));
+  let pending = 0;
+  const dropLegacyStores = () => legacyStores.forEach((name) => db.deleteObjectStore(name));
+  const carry = (from: string, key: string, to: StoreName, toKey: string) => {
+    pending++;
+    const req = tx.objectStore(from).get(key);
+    req.onsuccess = () => {
+      if (req.result !== undefined) tx.objectStore(to).put(req.result, toKey);
+      if (--pending === 0) dropLegacyStores();
+    };
   };
-  if (!db.objectStoreNames.contains('snapshots')) {
-    dropLegacyStores();
-    return;
-  }
-  // Version 3 kept 'dictionaries', 'snapshots' and 'operationLog'. Only the saved game is worth keeping;
-  // the old dictionary format is re-downloaded.
-  const legacy = tx.objectStore('snapshots').get('last-session');
-  legacy.onsuccess = () => {
-    if (legacy.result !== undefined) tx.objectStore('kv').put(legacy.result, LEGACY_SESSION_KEY);
-    dropLegacyStores();
-  };
+  if (legacyStores.includes('snapshots')) carry('snapshots', 'last-session', 'kv', LEGACY_SESSION_KEY);
+  const dicts = withDicts && legacyStores.includes('dictionaries');
+  if (dicts) for (const key of LEGACY_DICT_KEYS) carry('dictionaries', key, 'dicts', LEGACY_DICT_PREFIX + key);
+  if (pending === 0) dropLegacyStores();
+  return dicts;
 }
 
 async function run<T>(store: StoreName, mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {

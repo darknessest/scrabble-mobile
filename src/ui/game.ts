@@ -46,7 +46,11 @@ function playMode(s: AppState): PlayMode {
     return { icon: null, label: 'Exchange', pts: String(n), aria: `Exchange ${n} tiles`, disabled: n === 0 };
   }
   if (!live || l.placements.length === 0) return { icon: null, label: 'Play', aria: 'Play', disabled: true };
-  if (ev?.ok === false) return { icon: 'alert', label: 'Play', aria: 'Move not valid. Show why', bad: true };
+  if (ev?.ok === false) {
+    // A guest's word errors go to the host, whose dictionary decides.
+    const ask = s.role === 'client' && (ev.error === 'invalid_word' || ev.error === 'no_dictionary');
+    return { icon: 'alert', label: 'Play', aria: ask ? 'Not in your dictionary. Ask the host' : 'Move not valid. Show why', bad: true };
+  }
   if (ev?.ok) return { icon: null, label: 'Play', pts: `+${ev.score}`, aria: `Play ${ev.words[0]?.word ?? ''} for ${points(ev.score)}` };
   return { icon: null, label: 'Play', aria: 'Play' };
 }

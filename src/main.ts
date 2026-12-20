@@ -2,7 +2,7 @@ import { checkStuck } from './app/endgame';
 import { createApp } from './app/store';
 import { dictStatus, ensureDict } from './dict/dictionary';
 import { createManualClient, createManualHost, createRelayLink } from './net/peer';
-import { joinUrl, newRoomCode, normalizeRoomCode, roomFromLocation } from './net/room';
+import { joinUrl, newRoomCode, normalizeRoomCode, relayToken, roomFromLocation } from './net/room';
 import { applyUpdate, registerServiceWorker } from './platform/sw';
 import { clearSnapshot, loadSnapshot, saveSnapshot } from './storage/persist';
 import { mountUi } from './ui/index';
@@ -17,7 +17,7 @@ const app = createApp({
   },
   storage: { save: saveSnapshot, load: loadSnapshot, clear: clearSnapshot },
   net: {
-    relay: relayUrl ? (room, role, log) => createRelayLink({ relayUrl, room, role, log }) : null,
+    relay: relayUrl ? (room, role, log) => createRelayLink({ relayUrl, room, role, token: relayToken(room, role), log }) : null,
     manualHost: (log) => createManualHost({ log }),
     manualClient: (offerCode, log) => createManualClient(offerCode, { log }),
     newRoomCode,

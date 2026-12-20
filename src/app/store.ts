@@ -3,7 +3,7 @@
 
 import { applyAction, endNoMoves, evaluate, newGame, resolvePlacements, toView } from '../core/rules';
 import { alphabet, shuffle } from '../core/tiles';
-import type { Action, ApplyResult, Evaluation, GameState, GameView, PlayerId } from '../core/types';
+import type { Action, ApplyResult, Evaluation, GameState, GameView, MoveError, PlayerId } from '../core/types';
 import { dictKeyFor } from '../dict/dictionary';
 import { PROTOCOL_VERSION } from '../net/protocol';
 import type { ClientIntent, ClockInfo, SessionInfo, SessionSettings, WireMessage } from '../net/protocol';
@@ -211,14 +211,13 @@ export function createApp(deps: AppDeps): App {
 
   function tick() {
     tickTimer = null;
-    const now = clock.now();
-    const { turnEndsAt, startsAt } = state.clock;
+    const { startsAt } = state.clock;
     if (isAuthority() && game) {
-      if (startsAt !== null && now >= startsAt) {
+      if (startsAt !== null && clock.now() >= startsAt) {
         setClock({ startsAt: null });
         commit({ started: true });
-      } else if (turnEndsAt !== null && now >= turnEndsAt && !game.ended) {
-        act(game.currentPlayer, { type: 'timeout' });
+      } else {
+        expireTurn();
       }
     }
     emit(); // re-renders the countdown and re-arms the ticker
@@ -348,8 +347,18 @@ export function createApp(deps: AppDeps): App {
     checkEndgame();
   }
 
+  /** Authority: passes the turn once its clock ran out, even when the ticker has not fired yet (throttled tab). */
+  function expireTurn(): boolean {
+    const end = state.clock.turnEndsAt; // null while held (host without a client)
+    if (!game || game.ended || !state.session?.started || end === null || clock.now() < end) return false;
+    act(game.currentPlayer, { type: 'timeout' });
+    return true;
+  }
+
   function act(actor: PlayerId, action: Action): ApplyResult {
     if (!game || !state.session?.started) return { ok: false, error: 'not_your_turn' };
+    // An action that arrives after the deadline loses the turn instead.
+    if (action.type !== 'timeout' && expireTurn()) return { ok: false, error: 'not_your_turn' };
     const before = game;
     const result = applyAction(game, actor, action, words);
     if (!result.ok) return result;
@@ -594,8 +603,10 @@ export function createApp(deps: AppDeps): App {
     if (intent.moveNumber !== game.moveNumber || !REMOTE_ACTIONS.has(intent.action?.type)) {
       return log(`ignored ${intent.action?.type} for move ${intent.moveNumber}`);
     }
+    // A late action is rejected for its own move number: the client already got the timed-out state and ignores it.
+    const moveNumber = game.moveNumber;
     const result = act(opponent, intent.action);
-    if (!result.ok) send({ t: 'reject', error: result.error, word: result.word, moveNumber: game.moveNumber });
+    if (!result.ok) send({ t: 'reject', error: result.error, word: result.word, moveNumber });
   }
 
   function onDraft(tiles: unknown, moveNumber: number) {
@@ -628,7 +639,8 @@ export function createApp(deps: AppDeps): App {
       return setLocal({ awaitingHost: true });
     }
     const result = act(state.me, action);
-    if (!result.ok) toast(errorText(result.error, result.word), 'bad');
+    // A changed move number means the turn timed out; the timeout toast says so.
+    if (!result.ok && state.view?.moveNumber === v.moveNumber) toast(errorText(result.error, result.word), 'bad');
   }
 
   /** Drops the session (link, timers, game) and returns the snapshot it saved on the way out. */
@@ -742,7 +754,8 @@ export function createApp(deps: AppDeps): App {
       const isHost = role === 'host';
       // A ready countdown does not survive a reload, so both players confirm again.
       const s = isHost && !session.started ? { ...session, ready: flags(game.players, false) } : session;
-      set({ role, me, opponent: isHost ? 'client' : null, session: s, screen: 'game' });
+      // An unstarted host game waits on the pair screen, so the invite (room code or offer) can be shared again.
+      set({ role, me, opponent: isHost ? 'client' : null, session: s, screen: isHost && !s.started ? 'pair' : 'game' });
       armedFor = turnKey(game, s.started);
       const full = s.started && !game.ended && s.settings.timer.enabled ? s.settings.timer.seconds * 1000 : null;
       runTurnClock(full === null ? null : (snap.turnMsLeft ?? full));
@@ -823,7 +836,9 @@ export function createApp(deps: AppDeps): App {
       if (state.local.exchange.active) return actions.confirmExchange();
       const { placements, evaluation } = state.local;
       if (!placements.length) return toast(ERROR_TEXT.no_tiles);
-      if (evaluation && !evaluation.ok) return toast(errorText(evaluation.error, evaluation.word), 'bad');
+      // The host is authoritative on words (its dictionary may differ from a stale local one), so a client sends anyway.
+      const hostDecides = (e: MoveError) => state.role === 'client' && (e === 'invalid_word' || e === 'no_dictionary');
+      if (evaluation && !evaluation.ok && !hostDecides(evaluation.error)) return toast(errorText(evaluation.error, evaluation.word), 'bad');
       submit({ type: 'move', placements: placements.map(toPlacement) });
     },
 

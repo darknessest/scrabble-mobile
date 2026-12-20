@@ -95,7 +95,7 @@ function migrate(record: unknown): Snapshot | null {
     scores: { ...scores },
     currentPlayer: state.currentPlayer,
     moveNumber: state.moveNumber,
-    scorelessTurns: trailingPasses(state.history),
+    scorelessTurns: trailingScoreless(state.history),
     lastMove: lastMove(state.lastMove, history),
     history,
     ended,
@@ -153,9 +153,14 @@ function historyEntry(e: LegacyHistoryEntry): HistoryEntry {
   }
 }
 
-function trailingPasses(history: LegacyHistoryEntry[]): number {
+/** Passes, exchanges and zero-point moves since the last scoring move. */
+function trailingScoreless(history: LegacyHistoryEntry[]): number {
   let n = 0;
-  while (n < history.length && history[history.length - 1 - n].type === 'PASS') n++;
+  while (n < history.length) {
+    const e = history[history.length - 1 - n];
+    if (e.type === 'MOVE' && e.scoreDelta !== 0) break;
+    n++;
+  }
   return n;
 }
 

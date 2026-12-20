@@ -15,6 +15,7 @@ const SILENCE_MS = 60_000;
 const RETRY_MAX_MS = 15_000;
 const RELAY_REPLACED = 4000; // close codes set by relay/src/index.ts
 const RELAY_EXPIRED = 4001;
+const RELAY_TAKEN = 4003;
 
 export interface PeerLink {
   readonly status: LinkStatus;
@@ -47,6 +48,8 @@ export interface RelayLinkOptions extends LinkOptions {
   relayUrl: string;
   room: string;
   role: 'host' | 'client';
+  /** This device's secret for room+role; the relay binds the role to the first token it sees. Must survive reloads. */
+  token: string;
 }
 
 interface LinkCore {
@@ -230,7 +233,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
   const iceServers = options.iceServers ?? DEFAULT_ICE_SERVERS;
   const log = prefixed(options.log, `relay ${role}`);
   const base = options.relayUrl.replace(/^http/, 'ws').replace(/\/+$/, '');
-  const url = `${base}/room/${encodeURIComponent(options.room)}?role=${role}`;
+  const url = `${base}/room/${encodeURIComponent(options.room)}?role=${role}&token=${encodeURIComponent(options.token)}`;
 
   let socket: WebSocket | null = null;
   let socketOpen = false;
@@ -301,6 +304,8 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     log(`relay socket closed (${code})`);
     if (code === RELAY_REPLACED) {
       fatal = 'Opened elsewhere';
+    } else if (code === RELAY_TAKEN) {
+      fatal = role === 'host' ? 'Room taken by another device' : 'Seat taken by another device';
     } else if (code === RELAY_EXPIRED && !everConnected) {
       fatal = 'Room expired';
     } else {

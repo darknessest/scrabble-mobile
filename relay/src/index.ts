@@ -1,4 +1,5 @@
-// Signaling relay for the two-player game. Each room is one Durable Object holding at most one socket per role.
+// Signaling relay for the two-player game. Each room is one Durable Object holding at most one socket per role. The first
+// socket of a role binds that role to its device token; later sockets of the role are let in only with the same token.
 // It forwards {t:'signal'} envelopes to the other role and announces presence with {t:'peer', present}. Game traffic never
 // passes through here: once the WebRTC data channel is open, the relay is only needed again to recover a dropped link.
 
@@ -8,17 +9,21 @@ interface Env {
   ROOMS: DurableObjectNamespace<Room>;
   /** Comma list of exact origins; a trailing ':*' allows any port, e.g. 'http://localhost:*'. */
   ALLOWED_ORIGINS: string;
+  /** Upgrades per client IP. Absent in local dev without the binding: no limit then. */
+  UPGRADE_LIMITER?: RateLimit;
 }
 
 type Role = 'host' | 'client';
 
 const ROOM_PATH = /^\/room\/([0-9A-HJKMNP-TV-Z]{3})-?([0-9A-HJKMNP-TV-Z]{3})$/;
+const TOKEN = /^[A-Za-z0-9_-]{22,64}$/; // base64url, at least 128 bits
 const MAX_MESSAGE_BYTES = 16 * 1024;
 const RATE_WINDOW_MS = 10_000;
 const RATE_MAX_MESSAGES = 60;
 const IDLE_MS = 30 * 60_000;
 const CLOSE_REPLACED = 4000;
 const CLOSE_EXPIRED = 4001;
+const CLOSE_TAKEN = 4003;
 
 export default {
   async fetch(request, env) {
@@ -29,6 +34,11 @@ export default {
     if (!match || (role !== 'host' && role !== 'client')) return new Response('Not found', { status: 404 });
     if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected a WebSocket', { status: 426 });
     if (!originAllowed(request.headers.get('Origin'), env.ALLOWED_ORIGINS)) return new Response('Origin not allowed', { status: 403 });
+    if (!TOKEN.test(url.searchParams.get('token') ?? '')) return new Response('Missing or malformed token', { status: 403 });
+    const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+    if (env.UPGRADE_LIMITER && !(await env.UPGRADE_LIMITER.limit({ key: ip })).success) {
+      return new Response('Too many connections', { status: 429 });
+    }
     return env.ROOMS.get(env.ROOMS.idFromName(match[1] + match[2])).fetch(request);
   },
 } satisfies ExportedHandler<Env>;
@@ -47,6 +57,14 @@ function presence(present: boolean): string {
   return JSON.stringify({ t: 'peer', present });
 }
 
+/** Accepts and closes at once, so the browser sees the close code (a refused upgrade only shows up as 1006). */
+function reject(code: number, reason: string): Response {
+  const [client, server] = Object.values(new WebSocketPair());
+  server.accept();
+  server.close(code, reason);
+  return new Response(null, { status: 101, webSocket: client });
+}
+
 function otherRole(role: Role): Role {
   return role === 'host' ? 'client' : 'host';
 }
@@ -62,7 +80,13 @@ export class Room extends DurableObject<Env> {
   }
 
   async fetch(request: Request): Promise<Response> {
-    const role = new URL(request.url).searchParams.get('role') as Role;
+    const params = new URL(request.url).searchParams;
+    const role = params.get('role') as Role;
+    const token = params.get('token')!;
+    // Synchronous SQLite-backed storage: check-and-bind cannot interleave with another join. deleteAll() on expiry unbinds.
+    const bound = this.ctx.storage.kv.get<string>(`token:${role}`);
+    if (bound === undefined) this.ctx.storage.kv.put(`token:${role}`, token);
+    else if (bound !== token) return reject(CLOSE_TAKEN, 'role taken by another device');
     for (const old of this.ctx.getWebSockets(role)) old.close(CLOSE_REPLACED, 'replaced by a newer connection');
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server, [role]);

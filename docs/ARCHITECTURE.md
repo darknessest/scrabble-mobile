@@ -39,8 +39,9 @@ the exports listed below.
   - `applyAction(state, actor, action, words): ApplyResult`. Rejects everything once `state.ended` is set. A move, pass, exchange
     (needs at least 7 tiles in the bag) or timeout (pass) advances the turn and `moveNumber`. The game ends with `out_of_tiles` when
     the mover empties their rack with an empty bag: everyone loses their rack value and the player who went out gains the sum. It
-    ends with `scoreless_turns` once `scorelessTurns >= 2 * players.length`, and everyone loses their rack value. End adjustments
-    are applied exactly once, inside this function.
+    ends with `scoreless_turns` once `scorelessTurns >= 2 * players.length` (passes, exchanges, timeouts and zero-point moves all
+    count; going out still wins), and everyone loses their rack value. End adjustments are applied exactly once, inside this
+    function.
   - `endNoMoves(state): GameState`: end with `no_moves` (the host calls it after the worker reports that nobody can move); same
     adjustment as scoreless.
   - `toView(state, viewer): GameView`: redacts the bag (count only) and every other rack (count only).
@@ -59,13 +60,17 @@ the exports listed below.
   Promise<string[] | null>` (IndexedDB only, used by the worker). Downloaded `*.json.gz` sources are flattened
   to an uppercase, newline-joined word list (2–15 letters, alphabet letters only) and stored as one string with a format version, so
   a format change forces a fresh download. A failed download is never stored; there are no tiny fallback word lists.
-- `storage/db.ts`: a small IndexedDB wrapper (`idbGet`, `idbPut`, `idbDelete`). A blocked upgrade is not fatal.
+- `storage/db.ts`: a small IndexedDB wrapper (`idbGet`, `idbPut`, `idbDelete`). A blocked upgrade is not fatal. The upgrade from
+  the previous app parks its `last-session` record in `kv` and its downloaded dictionaries as `legacy:{key}` in `dicts`; if
+  carrying the dictionaries aborts the upgrade, it retries without them. `dict/dictionary.ts` converts a parked dictionary on
+  first read.
 - `storage/persist.ts`: `Snapshot { schema: 4, savedAt, role, me, session, game | null, view | null, room | null, turnMsLeft }`,
   `saveSnapshot`, `loadSnapshot` (also migrates the previous app's `last-session` snapshot for solo and host games), `clearSnapshot`
   (removes every saved copy).
 - `platform/sw.ts` + `public/sw.js` (generated precache list via a Vite plugin): `registerServiceWorker(onUpdateReady)`, `applyUpdate()`.
   The whole build, including the worker chunk, is precached on first load. The shell is cache-first. A new version waits until the
-  user applies it (there is no unregister-and-reload button).
+  user applies it (there is no unregister-and-reload button). Once a new version takes control (applied in any tab), every open
+  tab reloads onto it; `pagehide` saves the game first.
 
 ## Networking (src/net, relay/)
 
@@ -74,19 +79,22 @@ the exports listed below.
   monotonic `session.rev`. Clock values are relative durations. The host attributes every client message to the session's remote
   player; there are no player ids on the wire.
 - `peer.ts`: `PeerLink { status, send, onMessage, onStatus, close }`.
-  - `createRelayLink({ relayUrl, room, role, iceServers })`: WebSocket signaling through the relay, trickle ICE, automatic ICE restart
-    and re-join after drops or reloads.
+  - `createRelayLink({ relayUrl, room, role, token, iceServers })`: WebSocket signaling through the relay, trickle ICE, automatic ICE
+    restart and re-join after drops or reloads. Close code 4003 (role taken by another device) is final, not retried.
   - `createManualHost({ iceServers })` / `createManualClient(offerCode, { iceServers })`: the offline two-QR exchange, using compact
     codes.
 - `sdpCodec.ts`: compact offer and answer codes (ufrag, pwd, fingerprint, setup role, candidates), about 100–150 characters, rebuilt
   into a valid data-channel SDP on the other side.
-- `room.ts`: `newRoomCode()`, `normalizeRoomCode(input)`, `joinUrl(room)`, `roomFromLocation()`. Codes are 6 characters of Crockford
-  base32, shown as `K7Q-XM2`.
+- `room.ts`: `newRoomCode()`, `normalizeRoomCode(input)` (null for malformed input), `joinUrl(room)`, `roomFromLocation()`,
+  `relayToken(room, role)` (128 random bits, base64url, kept in `localStorage` under `relay-tokens` for the latest 20 rooms). Codes
+  are 6 characters of Crockford base32, shown as `K7Q-XM2`.
 - `qr.ts`: `qrDataUrl(text)` and `scanFrames(video, onCode)`, which uses BarcodeDetector when available and falls back to a
   throttled, downscaled jsQR scan.
-- `relay/`: a Worker plus a Durable Object (SQLite-backed, WebSocket hibernation). `GET /room/:code?role=host|client` upgrades to
-  WebSocket. There is one socket per role, and a new socket replaces the old one. The relay forwards `{t:'signal'}` envelopes to the
-  other role and sends `{t:'peer', present}` presence notices. Origins are allow-listed, idle rooms expire through an alarm, and
+- `relay/`: a Worker plus a Durable Object (SQLite-backed, WebSocket hibernation). `GET /room/:code?role=host|client&token=…`
+  upgrades to WebSocket; a missing or malformed token gets 403. The first socket of a role binds the role to its token until the
+  room expires; a socket with another token is closed with 4003. There is one socket per role, and a new socket with the bound
+  token replaces the old one (4000). The relay forwards `{t:'signal'}` envelopes to the other role and sends `{t:'peer', present}`
+  presence notices. Origins are allow-listed, upgrades are rate-limited per IP (429), idle rooms expire through an alarm, and
   message sizes are capped. Game traffic never passes through the relay.
 - ICE servers default to `stun:stun.cloudflare.com:3478`. Manual mode also works with no internet at all (host candidates on the
   LAN).
@@ -96,8 +104,10 @@ the exports listed below.
 - `app/store.ts`: `createApp(deps): { getState, actions: AppActions, subscribe }`. One `AppState` object. Views render on
   `requestAnimationFrame` after changes.
 - The session authority (host or solo) runs every action through `core/rules` with the session dictionary, then broadcasts each
-  peer's `toView`, persists the snapshot, and arms the timer and the endgame check. The client sends intents and keeps its draft until
-  `state` (moveNumber changed) or `reject` arrives.
+  peer's `toView`, persists the snapshot, and arms the timer and the endgame check. An action that arrives after the turn's deadline
+  times the turn out instead. The client sends intents and keeps its draft until `state` (moveNumber changed) or `reject` arrives;
+  word errors are left to the host's dictionary, so only geometry and rack errors stay local. A resumed host game that has not
+  started goes back to the pair screen to share the invite again.
 - A relay client keeps its room in the address bar (`#room=K7Q-XM2`) while in the session, so a reload re-joins and the host resends
   the full state; ending the session clears it. A join link opened in a tab that already runs the app arrives as a `hashchange`.
 - While online, the dictionary for the chosen tile set is fetched as soon as it is known to be missing (boot, a tile-set change,
