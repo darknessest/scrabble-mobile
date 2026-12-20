@@ -138,10 +138,12 @@ function validIceServers(value: unknown): RTCIceServer[] | null {
   const ok = value.every((entry: unknown) => {
     if (typeof entry !== 'object' || entry === null) return false;
     const { urls, username, credential } = entry as Record<string, unknown>;
-    const urlList = Array.isArray(urls) ? urls : [urls];
+    const urlList: unknown[] = Array.isArray(urls) ? urls : [urls];
+    const hasLogin = typeof username === 'string' && typeof credential === 'string';
+    // TURN URLs need a username and credential; RTCPeerConnection throws on them otherwise.
     return (
       urlList.length > 0 &&
-      urlList.every((url) => typeof url === 'string') &&
+      urlList.every((url) => typeof url === 'string' && (/^stuns?:/.test(url) || (/^turns?:/.test(url) && hasLogin))) &&
       (username === undefined || typeof username === 'string') &&
       (credential === undefined || typeof credential === 'string')
     );
@@ -285,6 +287,8 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
   let pc: RTCPeerConnection | null = null;
   let pcId: string | null = null;
   let offerSeq = 0;
+  /** Host: new ICE servers arrived while a connection existed; see restartForTurn. */
+  let turnRestartDue = false;
   let queue = Promise.resolve();
 
   const core = createCore(teardown, log);
@@ -403,6 +407,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
 
   function newPc(id: string): RTCPeerConnection {
     closePc();
+    turnRestartDue = false; // gathers with the newest servers
     const next = new RTCPeerConnection({ iceServers });
     pc = next;
     pcId = id;
@@ -424,23 +429,26 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
    * expired credential ends a relayed path, so the host moves a relayed connection onto them right away. */
   function useIceServers(servers: RTCIceServer[]) {
     if (JSON.stringify(servers) === JSON.stringify(iceServers)) return; // the same credentials again after a re-join
-    iceServers = servers;
-    log(`got ${servers.length} ICE server entries from the relay`);
-    if (!pc) return;
     try {
-      pc.setConfiguration({ ...pc.getConfiguration(), iceServers });
+      pc?.setConfiguration({ ...pc.getConfiguration(), iceServers: servers });
     } catch (err) {
-      log(`could not apply ICE servers: ${String(err)}`);
+      log(`could not apply ICE servers: ${String(err)}`); // keep the last working ones
       return;
     }
-    const target = pc;
-    if (role === 'host') {
-      run(async () => {
-        if (pc === target && target.signalingState === 'stable' && core.channelOpen() && (await relayed(target))) {
-          await sendOffer(true);
-        }
-      });
+    iceServers = servers;
+    log(`got ${servers.length} ICE server entries from the relay`);
+    if (role === 'host' && pc) {
+      turnRestartDue = true;
+      run(restartForTurn);
     }
+  }
+
+  /** Host: once signaling is idle and the opponent reachable, restarts ICE if the connection still runs on older TURN credentials. */
+  async function restartForTurn() {
+    const target = pc;
+    if (!turnRestartDue || !target || target.signalingState !== 'stable' || !core.channelOpen() || !socketOpen || !peerPresent) return;
+    turnRestartDue = false;
+    if ((await relayed(target)) && pc === target) await sendOffer(true);
   }
 
   function closePc() {
@@ -472,6 +480,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     if (!pc || signal.pc !== pcId) return;
     if (signal.kind === 'answer' && signal.n === offerSeq && pc.signalingState === 'have-local-offer') {
       await pc.setRemoteDescription({ type: 'answer', sdp: signal.sdp });
+      await restartForTurn();
     } else if (signal.kind === 'ice') {
       await addCandidate(pc, signal.candidate);
     }
@@ -479,7 +488,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
 
   async function renegotiate(peerPc: string | null, peerHealthy: boolean) {
     if (pc && peerPc === pcId && pc.connectionState !== 'closed' && core.channelOpen()) {
-      if (peerHealthy && pc.connectionState === 'connected') return;
+      if (peerHealthy && pc.connectionState === 'connected') return restartForTurn();
       return sendOffer(true);
     }
     const next = newPc(Math.random().toString(36).slice(2, 10));
@@ -492,6 +501,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     const target = pc!;
     const id = pcId!;
     const n = ++offerSeq;
+    if (restart) turnRestartDue = false; // a restart gathers with the newest servers anyway
     const offer = await target.createOffer({ iceRestart: restart });
     await target.setLocalDescription(offer);
     log(restart ? 'restarting ICE' : 'offering a new connection');

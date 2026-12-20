@@ -104,6 +104,8 @@ function otherRole(role: Role): Role {
 export class Room extends DurableObject<Env> {
   // Per-socket message counts. Lost when the object hibernates, which only happens after a quiet spell anyway.
   private rates = new Map<WebSocket, { since: number; count: number }>();
+  // One mint at a time per room, so joins that arrive together get the same credentials.
+  private minting: Promise<TurnCredentials | null> | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -115,11 +117,11 @@ export class Room extends DurableObject<Env> {
     const params = new URL(request.url).searchParams;
     const role = params.get('role') as Role;
     const token = params.get('token')!;
-    // Synchronous SQLite-backed storage: check-and-bind cannot interleave with another join. deleteAll() on expiry unbinds.
-    const bound = this.ctx.storage.kv.get<string>(`token:${role}`);
-    if (bound === undefined) this.ctx.storage.kv.put(`token:${role}`, token);
-    else if (bound !== token) return reject(CLOSE_TAKEN, 'role taken by another device');
-    const turn = await this.turnCredentials();
+    if (!this.claim(role, token)) return reject(CLOSE_TAKEN, 'role taken by another device');
+    // Hands changed credentials to the sockets already here, too: each side's allocation needs the current ones.
+    const turn = await this.refreshTurn();
+    // Again after the await: another join or the expiry alarm (which deletes the binding) may have run meanwhile.
+    if (!this.claim(role, token)) return reject(CLOSE_TAKEN, 'role taken by another device');
     for (const old of this.ctx.getWebSockets(role)) old.close(CLOSE_REPLACED, 'replaced by a newer connection');
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server, [role]);
@@ -160,9 +162,7 @@ export class Room extends DurableObject<Env> {
   /** Fires IDLE_MS after the last join or leave. A room with both players stays; anything else is closed and wiped. */
   async alarm() {
     if (this.sockets('host').length > 0 && this.sockets('client').length > 0) {
-      const before = this.ctx.storage.kv.get<TurnCredentials>('turn')?.expiresAt;
-      const turn = await this.turnCredentials();
-      if (turn && turn.expiresAt !== before) [...this.sockets('host'), ...this.sockets('client')].forEach((ws) => ws.send(turnMessage(turn)));
+      await this.refreshTurn();
       return this.armExpiry();
     }
     this.ctx.getWebSockets().forEach((ws) => ws.close(CLOSE_EXPIRED, 'room expired'));
@@ -177,17 +177,42 @@ export class Room extends DurableObject<Env> {
     await this.armExpiry();
   }
 
+  /** Binds the role to this token if it is unbound. Synchronous SQLite-backed storage, so no other join interleaves. */
+  private claim(role: Role, token: string): boolean {
+    const bound = this.ctx.storage.kv.get<string>(`token:${role}`);
+    if (bound === undefined) this.ctx.storage.kv.put(`token:${role}`, token);
+    return bound === undefined || bound === token;
+  }
+
+  /** The room's current credentials (see turnCredentials); when they changed, also sends them to every connected socket. */
+  private async refreshTurn(): Promise<TurnCredentials | null> {
+    const before = this.ctx.storage.kv.get<TurnCredentials>('turn')?.expiresAt;
+    const turn = await this.turnCredentials();
+    if (turn && turn.expiresAt !== before) {
+      [...this.sockets('host'), ...this.sockets('client')].forEach((ws) => ws.send(turnMessage(turn)));
+    }
+    return turn;
+  }
+
   /** The room's cached credentials while they have TURN_ROTATE_MS left, else freshly minted ones; null without a TURN key or on failure. */
-  private async turnCredentials(): Promise<TurnCredentials | null> {
-    if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_API_TOKEN) return null;
+  private turnCredentials(): Promise<TurnCredentials | null> {
+    if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_API_TOKEN) return Promise.resolve(null);
     const cached = this.ctx.storage.kv.get<TurnCredentials>('turn');
-    if (cached && cached.expiresAt - Date.now() >= TURN_ROTATE_MS) return cached;
+    if (cached && cached.expiresAt - Date.now() >= TURN_ROTATE_MS) return Promise.resolve(cached);
+    this.minting ??= this.mint(cached).finally(() => {
+      this.minting = null;
+    });
+    return this.minting;
+  }
+
+  private async mint(cached: TurnCredentials | undefined): Promise<TurnCredentials | null> {
+    const { TURN_KEY_ID, TURN_KEY_API_TOKEN } = this.env;
     try {
       const response = await fetch(
-        `https://rtc.live.cloudflare.com/v1/turn/keys/${this.env.TURN_KEY_ID}/credentials/generate-ice-servers`,
+        `https://rtc.live.cloudflare.com/v1/turn/keys/${TURN_KEY_ID}/credentials/generate-ice-servers`,
         {
           method: 'POST',
-          headers: { Authorization: `Bearer ${this.env.TURN_KEY_API_TOKEN}`, 'Content-Type': 'application/json' },
+          headers: { Authorization: `Bearer ${TURN_KEY_API_TOKEN}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({ ttl: TURN_TTL_S }),
           signal: AbortSignal.timeout(TURN_MINT_TIMEOUT_MS),
         },
