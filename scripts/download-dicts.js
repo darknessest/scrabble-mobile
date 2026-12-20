@@ -85,7 +85,7 @@ async function downloadEnglish() {
       await downloadFile(url, path.join(RAW_DIR, 'sowpods.txt'));
       downloaded = true;
       break;
-    } catch (error) {
+    } catch {
       console.log(`Failed to download from ${url}, trying next source...`);
       continue;
     }

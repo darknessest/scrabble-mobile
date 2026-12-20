@@ -1,0 +1,953 @@
+// The app state store. Solo and host devices are the session authority: every action, local or remote, goes through
+// core/rules applyAction here. A client only sends intents and drafts and renders what the host broadcasts.
+
+import { applyAction, endNoMoves, evaluate, newGame, resolvePlacements, toView } from '../core/rules';
+import { alphabet, shuffle } from '../core/tiles';
+import type { Action, ApplyResult, Evaluation, GameState, GameView, PlayerId } from '../core/types';
+import { dictKeyFor } from '../dict/dictionary';
+import { PROTOCOL_VERSION } from '../net/protocol';
+import type { ClientIntent, ClockInfo, SessionInfo, SessionSettings, WireMessage } from '../net/protocol';
+import type { Snapshot } from '../storage/persist';
+import type { AppDeps, Dictionary, Link } from './deps';
+import { ERROR_TEXT, errorText } from './errors';
+import { moveItem, reconcileOrder, sanitizeDraft, toDraft, toPlacement } from './local';
+import { loadPrefs, savePrefs, sanitizePrefs } from './prefs';
+import type { AppActions, AppState, DictKey, LinkStatus, PairState, Toast } from './types';
+
+const TOAST_MS = 3500;
+const PERSIST_MS = 150;
+const DRAFT_MS = 120;
+const TICK_MS = 250;
+const COUNTDOWN_MS = 3000;
+const LOG_LINES = 200;
+const NAME_MAX = 20;
+const REMOTE_ACTIONS = new Set(['move', 'pass', 'exchange']);
+
+export interface App {
+  getState(): AppState;
+  actions: AppActions;
+  subscribe(fn: (state: AppState) => void): () => void;
+}
+
+type PlayerAction = Exclude<Action, { type: 'timeout' }>;
+
+const emptyLocal = (rackOrder: string[] = []): AppState['local'] => ({
+  rackOrder,
+  selected: null,
+  placements: [],
+  evaluation: null,
+  exchange: { active: false, tileIds: [] },
+  awaitingHost: false,
+});
+
+const idlePair = (relayAvailable: boolean): PairState => ({
+  method: relayAvailable ? 'relay' : 'manual',
+  room: null,
+  joinUrl: null,
+  offerCode: null,
+  answerCode: null,
+  awaitingAnswer: false,
+  relayAvailable,
+  error: null,
+});
+
+const flags = (players: PlayerId[], on: boolean) => Object.fromEntries(players.map((p) => [p, on]));
+
+/** Identifies one turn of one game; the turn clock is re-armed whenever it changes. */
+const turnKey = (g: Pick<GameState, 'sessionId' | 'moveNumber' | 'ended'>, started: boolean) =>
+  `${g.sessionId}:${g.moveNumber}:${started}:${g.ended !== null}`;
+
+const describe = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+function savedSummary(snap: Snapshot | null): AppState['saved'] {
+  const g = snap && (snap.game ?? snap.view);
+  if (!snap || !g || g.ended) return { exists: false, summary: null };
+  return { exists: true, summary: g.players.map((p) => `${snap.session.names[p] ?? p} ${g.scores[p] ?? 0}`).join(' · ') };
+}
+
+export function createApp(deps: AppDeps): App {
+  const { clock } = deps;
+  const online = deps.env.online();
+
+  let state: AppState = {
+    screen: 'home',
+    role: null,
+    me: null,
+    opponent: null,
+    session: null,
+    view: null,
+    local: emptyLocal(),
+    remoteDraft: null,
+    clock: { turnEndsAt: null, startsAt: null },
+    link: { status: 'idle', detail: null },
+    pair: idlePair(!!deps.net.relay && online),
+    dicts: { en: { state: 'unknown' }, ru: { state: 'unknown' }, 'ru-strict': { state: 'unknown' } },
+    saved: { exists: false, summary: null },
+    ui: { sheet: null, blankFor: null, overDismissed: false, toasts: [] },
+    diag: { log: [], version: deps.version, updateReady: false, online },
+    prefs: loadPrefs(deps.prefs),
+  };
+  const listeners = new Set<(s: AppState) => void>();
+  let framePending = false;
+
+  let game: GameState | null = null; // authority only
+  let words: Dictionary | null = null; // session dictionary, once loaded
+  let wordsKey: DictKey | null = null;
+  let link: Link | null = null;
+  let linkGen = 0; // callbacks from a replaced link are ignored
+  let acceptManualAnswer: ((code: string) => Promise<void>) | null = null;
+  let room: string | null = null;
+  let pausedTurnMs: number | null = null; // host: turn time left while the client is away
+  let saved: Snapshot | null = null; // resumable snapshot shown on home
+  let armedFor = '';
+  let overShownFor = '';
+  let timeoutShownFor = '';
+  let toastSeq = 0;
+  let toastTimer: number | null = null;
+  let persistTimer: number | null = null;
+  let draftTimer: number | null = null;
+  let tickTimer: number | null = null;
+
+  // ---- state plumbing ----
+
+  function set(patch: Partial<AppState>) {
+    state = { ...state, ...patch };
+    emit();
+  }
+  const setLocal = (patch: Partial<AppState['local']>) => set({ local: { ...state.local, ...patch } });
+  const setUi = (patch: Partial<AppState['ui']>) => set({ ui: { ...state.ui, ...patch } });
+  const setPair = (patch: Partial<PairState>) => set({ pair: { ...state.pair, ...patch } });
+  const setClock = (patch: Partial<AppState['clock']>) => set({ clock: { ...state.clock, ...patch } });
+  const setDict = (key: DictKey, entry: AppState['dicts'][DictKey]) => set({ dicts: { ...state.dicts, [key]: entry } });
+
+  function emit() {
+    syncTicker();
+    if (framePending) return;
+    framePending = true;
+    clock.frame(() => {
+      framePending = false;
+      for (const fn of listeners) fn(state);
+    });
+  }
+
+  function log(line: string) {
+    const time = new Date(clock.now()).toISOString().slice(11, 19);
+    set({ diag: { ...state.diag, log: [...state.diag.log.slice(1 - LOG_LINES), `${time} ${line}`] } });
+  }
+
+  function toast(text: string, tone: Toast['tone'] = 'info') {
+    if (state.ui.toasts.some((t) => t.text === text)) return;
+    setUi({ toasts: [...state.ui.toasts, { id: ++toastSeq, text, tone }] });
+    armToast();
+  }
+
+  // Only the toast on screen (the head of the queue) counts down.
+  function armToast() {
+    const head = state.ui.toasts[0];
+    if (!head || toastTimer !== null) return;
+    toastTimer = clock.setTimeout(() => {
+      toastTimer = null;
+      dropToast(head.id);
+    }, TOAST_MS);
+  }
+
+  function dropToast(id: number) {
+    if (state.ui.toasts[0]?.id === id && toastTimer !== null) {
+      clock.clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    setUi({ toasts: state.ui.toasts.filter((t) => t.id !== id) });
+    armToast();
+  }
+
+  const isAuthority = () => state.role === 'solo' || state.role === 'host';
+  const relayAvailable = () => !!deps.net.relay && state.diag.online;
+  const displayName = (fallback: string) => state.prefs.name.trim() || fallback;
+  const nameOf = (p: PlayerId) => state.session?.names[p] ?? p;
+
+  function myTurn() {
+    const v = state.view;
+    return !!v && !v.ended && !!state.session?.started && v.currentPlayer === state.me;
+  }
+
+  function canEdit() {
+    const v = state.view;
+    return !!v && !v.ended && !!state.session?.started && !state.local.exchange.active && !state.local.awaitingHost;
+  }
+
+  // ---- clock ----
+
+  function clockInfo(): ClockInfo {
+    const now = clock.now();
+    const { turnEndsAt, startsAt } = state.clock;
+    return {
+      turnMsLeft: turnEndsAt === null ? null : Math.max(0, turnEndsAt - now),
+      startMsLeft: startsAt === null ? null : Math.max(0, startsAt - now),
+    };
+  }
+
+  /** Authority: runs the turn clock with `ms` left, or holds it while a host has no client connected. */
+  function runTurnClock(ms: number | null) {
+    const hold = ms !== null && state.role === 'host' && state.link.status !== 'connected';
+    pausedTurnMs = hold ? ms : null;
+    setClock({ turnEndsAt: ms === null || hold ? null : clock.now() + ms });
+  }
+
+  function armTurn() {
+    const s = state.session;
+    if (!game || game.ended || !s?.started || !s.settings.timer.enabled) runTurnClock(null);
+    else runTurnClock(s.settings.timer.seconds * 1000);
+  }
+
+  // One ticker for the whole app, alive only while a clock is shown.
+  function syncTicker() {
+    const needed = state.clock.turnEndsAt !== null || state.clock.startsAt !== null;
+    if (needed && tickTimer === null) tickTimer = clock.setTimeout(tick, TICK_MS);
+    if (!needed && tickTimer !== null) {
+      clock.clearTimeout(tickTimer);
+      tickTimer = null;
+    }
+  }
+
+  function tick() {
+    tickTimer = null;
+    const now = clock.now();
+    const { turnEndsAt, startsAt } = state.clock;
+    if (isAuthority() && game) {
+      if (startsAt !== null && now >= startsAt) {
+        setClock({ startsAt: null });
+        commit({ started: true });
+      } else if (turnEndsAt !== null && now >= turnEndsAt && !game.ended) {
+        act(game.currentPlayer, { type: 'timeout' });
+      }
+    }
+    emit(); // re-renders the countdown and re-arms the ticker
+  }
+
+  // ---- persistence ----
+
+  function snapshot(): Snapshot | null {
+    const { role, me, session } = state;
+    if (!role || !me || !session) return null;
+    const now = clock.now();
+    return {
+      schema: 4,
+      savedAt: now,
+      role,
+      me,
+      session,
+      game: role === 'client' ? null : game,
+      view: role === 'client' ? state.view : null,
+      // A host that switched to Same Wi-Fi keeps the room code for switching back, but resumes the method in use.
+      room: state.pair.method === 'relay' ? room : null,
+      turnMsLeft: state.clock.turnEndsAt === null ? pausedTurnMs : Math.max(0, state.clock.turnEndsAt - now),
+    };
+  }
+
+  function persistSoon() {
+    if (persistTimer === null) persistTimer = clock.setTimeout(persistNow, PERSIST_MS);
+  }
+
+  function persistNow(): Snapshot | null {
+    if (persistTimer !== null) clock.clearTimeout(persistTimer);
+    persistTimer = null;
+    const snap = snapshot();
+    if (snap) deps.storage.save(snap).catch((e) => log(`save failed: ${describe(e)}`));
+    return snap;
+  }
+
+  // ---- dictionaries ----
+
+  function fetchDict(key: DictKey) {
+    if (state.dicts[key].state !== 'ready') setDict(key, { state: 'downloading', progress: 0 });
+    deps.dict.ensure(key, (progress) => setDict(key, { state: 'downloading', progress })).then(
+      (list) => {
+        setDict(key, { state: 'ready', words: list.size });
+        if (key !== wordsKey) return;
+        words = list;
+        setLocal({ evaluation: evaluateLocal() });
+      },
+      (e) => {
+        setDict(key, { state: 'error' });
+        log(`dictionary ${key}: ${describe(e)}`);
+        toast('Dictionary download failed', 'bad');
+      },
+    );
+  }
+
+  /** Offline-first: fetches the chosen tile set's dictionary while online, so a later offline game has it. */
+  function prefetchDict() {
+    const key = dictKeyFor(state.prefs.language, state.prefs.ruVariant);
+    if (state.dicts[key].state === 'missing' && state.diag.online) fetchDict(key);
+  }
+
+  /** Once per session (a client calls it on every state). A failed download is retried by a new session, coming back
+   * online, or the Menu's download button. */
+  function ensureSessionDict(settings: SessionSettings) {
+    const key = dictKeyFor(settings.language, settings.ruVariant);
+    if (key === wordsKey) return;
+    wordsKey = key;
+    words = null;
+    fetchDict(key);
+  }
+
+  // ---- views (shared by authority and client) ----
+
+  function evaluateLocal(): Evaluation | null {
+    const v = state.view;
+    const { placements } = state.local;
+    if (!v || !placements.length || !myTurn()) return null;
+    const resolved = resolvePlacements(v.rack, placements.map(toPlacement), v.language);
+    if (!resolved.ok) return { ok: false, error: resolved.error };
+    return evaluate(v.board, resolved.tiles, words, v.rules);
+  }
+
+  /** Shows a new view. The local draft survives while the game and move number stay the same. */
+  function showView(view: GameView) {
+    const prev = state.view;
+    const newGame = prev?.sessionId !== view.sessionId;
+    const newTurn = newGame || prev?.moveNumber !== view.moveNumber;
+    const rackOrder = reconcileOrder(state.local.rackOrder, view.rack);
+    set({
+      view,
+      local: newTurn ? emptyLocal(rackOrder) : { ...state.local, rackOrder },
+      remoteDraft: newTurn ? null : state.remoteDraft,
+    });
+    if (newGame) setUi({ overDismissed: false, sheet: state.ui.sheet === 'over' ? null : state.ui.sheet });
+    if (newTurn && state.ui.sheet === 'blank') setUi({ sheet: null, blankFor: null });
+    if (view.ended && overShownFor !== view.sessionId) {
+      overShownFor = view.sessionId;
+      if (!state.ui.overDismissed) setUi({ sheet: 'over' });
+    }
+    const timedOut = state.session?.lastTimeout;
+    const timeoutKey = timedOut ? `${view.sessionId}:${timedOut.moveNumber}` : '';
+    if (timedOut && timedOut.moveNumber === view.moveNumber - 1 && timeoutKey !== timeoutShownFor) {
+      timeoutShownFor = timeoutKey;
+      toast(timedOut.player === state.me ? "Time's up: turn passed" : `${nameOf(timedOut.player)} ran out of time`);
+    }
+    setLocal({ evaluation: evaluateLocal() });
+  }
+
+  // ---- authority ----
+
+  /** After every authoritative change: bump rev, re-arm the turn clock, show, broadcast, persist, check the endgame. */
+  function commit(patch: Partial<SessionInfo> = {}) {
+    if (!game || !state.session || !state.me) return;
+    const session: SessionInfo = { ...state.session, ...patch, rev: state.session.rev + 1 };
+    set({ session });
+    const key = turnKey(game, session.started);
+    if (key !== armedFor) {
+      armedFor = key;
+      armTurn();
+    }
+    showView(toView(game, state.me));
+    if (state.role === 'host' && state.opponent) {
+      send({ t: 'state', v: PROTOCOL_VERSION, session, view: toView(game, state.opponent), clock: clockInfo() });
+    }
+    persistSoon();
+    checkEndgame();
+  }
+
+  function act(actor: PlayerId, action: Action): ApplyResult {
+    if (!game || !state.session?.started) return { ok: false, error: 'not_your_turn' };
+    const before = game;
+    const result = applyAction(game, actor, action, words);
+    if (!result.ok) return result;
+    game = result.state;
+    commit(action.type === 'timeout' ? { lastTimeout: { player: actor, moveNumber: before.moveNumber } } : {});
+    return result;
+  }
+
+  function checkEndgame() {
+    const g = game;
+    const s = state.session;
+    if (!g || !s || g.ended || g.bag.length > 0) return;
+    // checkStuck answers once per sessionId:moveNumber; repeated calls share that answer.
+    deps.checkStuck(g, s.settings.ruVariant).then(
+      (result) => {
+        if (result === 'unavailable') log('endgame check unavailable');
+        if (result !== 'stuck' || game !== g) return;
+        game = endNoMoves(g);
+        commit();
+      },
+      (e) => log(`endgame check failed: ${describe(e)}`),
+    );
+  }
+
+  function beginAuthority(role: 'solo' | 'host') {
+    const p = state.prefs;
+    const players = role === 'solo' ? ['p1'] : ['host', 'client'];
+    const settings: SessionSettings = { language: p.language, ruVariant: p.ruVariant, minWordLength: p.minWordLength, timer: { ...p.timer } };
+    const id = newId();
+    game = newGame({ sessionId: id, players, language: settings.language, rules: { minWordLength: settings.minWordLength }, rng: deps.random });
+    const names: Record<PlayerId, string> = role === 'solo' ? { p1: displayName('You') } : { host: displayName('Host'), client: 'Guest' };
+    set({
+      role,
+      me: players[0],
+      opponent: role === 'host' ? 'client' : null,
+      session: { id, settings, names, ready: flags(players, role === 'solo'), started: role === 'solo', rematch: flags(players, false), rev: 0, lastTimeout: null },
+    });
+    ensureSessionDict(settings);
+    commit();
+  }
+
+  function markReady(player: PlayerId) {
+    const s = state.session;
+    if (!s || s.started || s.ready[player]) return;
+    const ready = { ...s.ready, [player]: true };
+    if (Object.values(ready).every(Boolean)) setClock({ startsAt: clock.now() + COUNTDOWN_MS });
+    commit({ ready });
+  }
+
+  function markRematch(player: PlayerId) {
+    const s = state.session;
+    if (!game?.ended || !s || s.rematch[player]) return;
+    const rematch = { ...s.rematch, [player]: true };
+    if (!Object.values(rematch).every(Boolean)) return commit({ rematch });
+    // Everyone agreed: same players and settings, a new session id, no ready gate.
+    const id = newId();
+    game = newGame({ sessionId: id, players: game.players, language: s.settings.language, rules: game.rules, rng: deps.random });
+    commit({ id, ready: flags(game.players, true), started: true, rematch: flags(game.players, false), lastTimeout: null });
+  }
+
+  function newId() {
+    return Array.from({ length: 12 }, () => Math.floor(deps.random() * 36).toString(36)).join('');
+  }
+
+  // ---- link ----
+
+  function send(msg: WireMessage) {
+    if (!link || state.link.status !== 'connected') return;
+    try {
+      link.send(msg);
+    } catch (e) {
+      log(`send failed: ${describe(e)}`);
+    }
+  }
+
+  function attach(next: Link) {
+    link = next;
+    const gen = linkGen;
+    next.onStatus((status, detail) => {
+      if (gen === linkGen) onLinkStatus(status, detail);
+    });
+    next.onMessage((msg) => {
+      if (gen !== linkGen) return;
+      try {
+        onMessage(msg);
+      } catch (e) {
+        log(`bad message: ${describe(e)}`);
+      }
+    });
+    onLinkStatus(next.status, null);
+  }
+
+  function closeLink() {
+    linkGen++;
+    const old = link;
+    link = null;
+    acceptManualAnswer = null;
+    old?.close();
+    onLinkStatus('idle', null);
+  }
+
+  function onLinkStatus(status: LinkStatus, detail: string | null) {
+    const was = state.link.status;
+    if (status === was && detail === state.link.detail) return;
+    set({ link: { status, detail } });
+    if (status === 'connected') {
+      if (state.role === 'client') return sendHello();
+      setPair({ awaitingAnswer: false, error: null });
+      set({ screen: 'game' });
+      if (pausedTurnMs !== null) runTurnClock(pausedTurnMs);
+      return commit();
+    }
+    if (was === 'connected') {
+      // An intent may have been lost with the link: let the player act again.
+      setLocal({ awaitingHost: false });
+      set({ remoteDraft: null });
+      if (state.role === 'host' && state.clock.turnEndsAt !== null) {
+        runTurnClock(Math.max(0, state.clock.turnEndsAt - clock.now()));
+        persistSoon();
+      }
+    }
+    if (status === 'failed') setPair({ error: detail ?? 'Connection failed' });
+  }
+
+  function pairFailed(text: string, e: unknown) {
+    setPair({ error: text });
+    log(`${text}: ${describe(e)}`);
+  }
+
+  function openHostLink(method: 'relay' | 'manual') {
+    closeLink();
+    const relay = deps.net.relay;
+    if (method === 'relay' && relay && state.diag.online) {
+      room ??= deps.net.newRoomCode();
+      setPair({ method, room, joinUrl: deps.net.joinUrl(room), offerCode: null, answerCode: null, awaitingAnswer: false, error: null });
+      attach(relay(room, 'host', log));
+      return;
+    }
+    setPair({ method: 'manual', room: null, joinUrl: null, offerCode: null, answerCode: null, awaitingAnswer: true, error: null });
+    const gen = linkGen;
+    deps.net.manualHost(log).then(
+      (m) => {
+        if (gen !== linkGen) return m.close();
+        acceptManualAnswer = (code) => m.acceptAnswer(code);
+        setPair({ offerCode: m.offerCode });
+        attach(m);
+      },
+      (e) => {
+        if (gen === linkGen) pairFailed('Could not create a code', e);
+      },
+    );
+  }
+
+  function openClientRelay(code: string) {
+    closeLink();
+    if (!deps.net.relay) return setPair({ method: 'relay', room: code, error: 'Room codes are not available here' });
+    setPair({ method: 'relay', room: code, joinUrl: null, offerCode: null, answerCode: null, awaitingAnswer: false, error: null });
+    deps.env.showRoom(code);
+    attach(deps.net.relay(code, 'client', log));
+  }
+
+  function openClientManual(offerCode: string) {
+    closeLink();
+    setPair({ method: 'manual', room: null, joinUrl: null, offerCode, answerCode: null, awaitingAnswer: false, error: null });
+    const gen = linkGen;
+    deps.net.manualClient(offerCode, log).then(
+      (m) => {
+        if (gen !== linkGen) return m.close();
+        setPair({ answerCode: m.answerCode });
+        attach(m);
+      },
+      (e) => {
+        if (gen !== linkGen) return;
+        setPair({ offerCode: null });
+        pairFailed('Code not recognised', e);
+      },
+    );
+  }
+
+  /** Manual client without a working link: the pair screen asks for the host's new code. */
+  function needOffer() {
+    setPair({ method: 'manual', offerCode: null, answerCode: null, error: null });
+    toast("Scan the host's new code");
+  }
+
+  function sendHello() {
+    send({ t: 'hello', v: PROTOCOL_VERSION, name: displayName('Guest'), sessionId: state.session?.id ?? null });
+  }
+
+  function versionMismatch(v: unknown) {
+    log(`protocol ${String(v)} != ${PROTOCOL_VERSION}`);
+    toast('Update both devices', 'bad');
+  }
+
+  function onMessage(msg: WireMessage) {
+    if (state.role === 'host') {
+      switch (msg.t) {
+        case 'hello': {
+          const s = state.session;
+          if (msg.v !== PROTOCOL_VERSION) return versionMismatch(msg.v);
+          if (!s || !state.opponent) return;
+          const name = (typeof msg.name === 'string' ? msg.name : '').trim().slice(0, NAME_MAX) || 'Guest';
+          return commit({ names: { ...s.names, [state.opponent]: name } });
+        }
+        case 'intent':
+          return onIntent(msg.intent);
+        case 'draft':
+          return onDraft(msg.tiles, msg.moveNumber);
+      }
+      return;
+    }
+    switch (msg.t) {
+      case 'state': {
+        if (msg.v !== PROTOCOL_VERSION) return versionMismatch(msg.v);
+        const now = clock.now();
+        const { turnMsLeft, startMsLeft } = msg.clock;
+        set({
+          session: msg.session,
+          screen: 'game',
+          clock: { turnEndsAt: turnMsLeft === null ? null : now + turnMsLeft, startsAt: startMsLeft === null ? null : now + startMsLeft },
+        });
+        showView(msg.view);
+        ensureSessionDict(msg.session.settings);
+        return persistSoon();
+      }
+      case 'reject':
+        if (msg.moveNumber !== state.view?.moveNumber) return;
+        setLocal({ awaitingHost: false });
+        return toast(errorText(msg.error, msg.word), 'bad');
+      case 'draft':
+        return onDraft(msg.tiles, msg.moveNumber);
+    }
+  }
+
+  function onIntent(intent: ClientIntent) {
+    const opponent = state.opponent;
+    if (!opponent || !game) return;
+    if (intent.type === 'ready') return markReady(opponent);
+    if (intent.type === 'rematch') return markRematch(opponent);
+    if (intent.type !== 'action') return;
+    // Only intents for the current move count, so a repeated or late intent is a no-op.
+    if (intent.moveNumber !== game.moveNumber || !REMOTE_ACTIONS.has(intent.action?.type)) {
+      return log(`ignored ${intent.action?.type} for move ${intent.moveNumber}`);
+    }
+    const result = act(opponent, intent.action);
+    if (!result.ok) send({ t: 'reject', error: result.error, word: result.word, moveNumber: game.moveNumber });
+  }
+
+  function onDraft(tiles: unknown, moveNumber: number) {
+    const v = state.view;
+    if (!v || moveNumber !== v.moveNumber || v.currentPlayer !== state.opponent) return;
+    const draft = sanitizeDraft(tiles);
+    set({ remoteDraft: draft.length ? draft : null });
+  }
+
+  // ---- local interaction ----
+
+  function placementsChanged() {
+    setLocal({ evaluation: evaluateLocal() });
+    if (!state.opponent || !myTurn()) return;
+    if (draftTimer !== null) clock.clearTimeout(draftTimer);
+    draftTimer = clock.setTimeout(() => {
+      draftTimer = null;
+      const v = state.view;
+      if (v && myTurn()) send({ t: 'draft', tiles: state.local.placements.map(toDraft), moveNumber: v.moveNumber });
+    }, DRAFT_MS);
+  }
+
+  function submit(action: PlayerAction) {
+    const v = state.view;
+    if (!v || !state.me || state.local.awaitingHost) return;
+    if (!myTurn()) return toast(ERROR_TEXT[v.ended ? 'game_over' : 'not_your_turn'], 'bad');
+    if (state.role === 'client') {
+      if (state.link.status !== 'connected') return toast('Not connected', 'bad');
+      send({ t: 'intent', intent: { type: 'action', moveNumber: v.moveNumber, action } });
+      return setLocal({ awaitingHost: true });
+    }
+    const result = act(state.me, action);
+    if (!result.ok) toast(errorText(result.error, result.word), 'bad');
+  }
+
+  /** Drops the session (link, timers, game) and returns the snapshot it saved on the way out. */
+  function endSession(): Snapshot | null {
+    const snap = persistNow();
+    closeLink();
+    deps.env.showRoom(null);
+    for (const t of [persistTimer, draftTimer]) if (t !== null) clock.clearTimeout(t);
+    persistTimer = draftTimer = null;
+    game = null;
+    words = null;
+    wordsKey = null;
+    room = null;
+    pausedTurnMs = null;
+    armedFor = overShownFor = timeoutShownFor = '';
+    set({
+      role: null,
+      me: null,
+      opponent: null,
+      session: null,
+      view: null,
+      local: emptyLocal(),
+      remoteDraft: null,
+      clock: { turnEndsAt: null, startsAt: null },
+      link: { status: 'idle', detail: null },
+      pair: idlePair(relayAvailable()),
+      ui: { ...state.ui, sheet: null, blankFor: null, overDismissed: false },
+    });
+    return snap;
+  }
+
+  // ---- actions ----
+
+  const actions: AppActions = {
+    setPrefs(patch) {
+      const before = state.prefs.name;
+      const prefs = sanitizePrefs({ ...state.prefs, ...patch });
+      savePrefs(deps.prefs, prefs);
+      set({ prefs });
+      prefetchDict();
+      const { session, me } = state;
+      if (prefs.name === before || !session || !me) return;
+      if (state.role === 'client') sendHello();
+      else commit({ names: { ...session.names, [me]: displayName(me === 'p1' ? 'You' : 'Host') } });
+    },
+
+    startSolo() {
+      endSession();
+      beginAuthority('solo');
+      set({ screen: 'game' });
+    },
+
+    host(method) {
+      endSession();
+      beginAuthority('host');
+      set({ screen: 'pair' });
+      openHostLink(method ?? (relayAvailable() ? 'relay' : 'manual'));
+    },
+
+    join(input) {
+      const text = input.trim();
+      if (!text) return;
+      const code = deps.net.normalizeRoomCode(text);
+      if (!code && /^https?:\/\//i.test(text)) return toast('No room in that link', 'bad');
+      endSession();
+      set({ role: 'client', me: 'client', opponent: 'host', screen: 'pair' });
+      room = code;
+      if (code) openClientRelay(code);
+      else openClientManual(text);
+    },
+
+    acceptAnswer(code) {
+      const accept = acceptManualAnswer;
+      if (!accept) return;
+      const gen = linkGen;
+      accept(code.trim()).then(
+        () => {
+          if (gen === linkGen) setPair({ awaitingAnswer: false, error: null });
+        },
+        (e) => {
+          if (gen === linkGen) pairFailed('Reply code not recognised', e);
+        },
+      );
+    },
+
+    setPairMethod(method) {
+      if (state.role === 'host') {
+        if (method !== state.pair.method) openHostLink(method);
+      } else {
+        setPair({ method, error: null });
+      }
+    },
+
+    resume() {
+      const snap = saved;
+      if (!snap) return;
+      endSession();
+      const { role, me, session } = snap;
+      room = snap.room;
+      if (session.lastTimeout) timeoutShownFor = `${session.id}:${session.lastTimeout.moveNumber}`;
+      ensureSessionDict(session.settings);
+      if (role === 'client') {
+        set({ role, me, opponent: 'host', session, screen: room ? 'game' : 'pair' });
+        if (snap.view) showView(snap.view);
+        if (room) openClientRelay(room);
+        else needOffer();
+        return;
+      }
+      if (!snap.game) return;
+      game = snap.game;
+      const isHost = role === 'host';
+      // A ready countdown does not survive a reload, so both players confirm again.
+      const s = isHost && !session.started ? { ...session, ready: flags(game.players, false) } : session;
+      set({ role, me, opponent: isHost ? 'client' : null, session: s, screen: 'game' });
+      armedFor = turnKey(game, s.started);
+      const full = s.started && !game.ended && s.settings.timer.enabled ? s.settings.timer.seconds * 1000 : null;
+      runTurnClock(full === null ? null : (snap.turnMsLeft ?? full));
+      commit();
+      if (!isHost) return;
+      openHostLink(room ? 'relay' : 'manual');
+      if (state.pair.method === 'manual') set({ screen: 'pair' });
+    },
+
+    discardSaved() {
+      saved = null;
+      deps.storage.clear().catch((e) => log(`clear failed: ${describe(e)}`));
+      set({ saved: { exists: false, summary: null } });
+    },
+
+    leave() {
+      const snap = endSession();
+      if (snap) saved = savedSummary(snap).exists ? snap : null;
+      set({ screen: 'home', saved: savedSummary(saved) });
+    },
+
+    selectTile(tileId) {
+      if (tileId === null || state.view?.rack.some((t) => t.id === tileId)) setLocal({ selected: tileId });
+    },
+
+    place(tileId, x, y, letter) {
+      const v = state.view;
+      if (!v || !canEdit()) return;
+      const tile = v.rack.find((t) => t.id === tileId);
+      const others = state.local.placements.filter((p) => p.tileId !== tileId);
+      // board[y][x] is undefined off the board and a Tile when taken.
+      if (!tile || v.board[y]?.[x] !== null || others.some((p) => p.x === x && p.y === y)) return;
+      if (tile.blank && !letter) return setUi({ sheet: 'blank', blankFor: { x, y, tileId } });
+      const shown = tile.blank ? (letter ?? '').toUpperCase() : tile.letter;
+      if (tile.blank && !alphabet(v.language).includes(shown)) return;
+      const placement = { x, y, tileId, letter: shown, value: tile.value, ...(tile.blank ? { blank: true as const } : {}) };
+      setLocal({ placements: [...others, placement], selected: null });
+      placementsChanged();
+    },
+
+    movePlacement(fromX, fromY, toX, toY) {
+      const v = state.view;
+      const { placements } = state.local;
+      const moving = placements.find((p) => p.x === fromX && p.y === fromY);
+      if (!v || !moving || !canEdit() || v.board[toY]?.[toX] !== null || placements.some((p) => p.x === toX && p.y === toY)) return;
+      setLocal({ placements: placements.map((p) => (p === moving ? { ...p, x: toX, y: toY } : p)) });
+      placementsChanged();
+    },
+
+    recallAt(x, y) {
+      if (!canEdit() || !state.local.placements.some((p) => p.x === x && p.y === y)) return;
+      setLocal({ placements: state.local.placements.filter((p) => p.x !== x || p.y !== y) });
+      placementsChanged();
+    },
+
+    recallAll() {
+      if (!canEdit() || !state.local.placements.length) return;
+      setLocal({ placements: [] });
+      placementsChanged();
+    },
+
+    shuffle() {
+      setLocal({ rackOrder: shuffle([...state.local.rackOrder], deps.random) });
+    },
+
+    reorderRack(tileId, toIndex) {
+      setLocal({ rackOrder: moveItem(state.local.rackOrder, tileId, toIndex) });
+    },
+
+    chooseBlank(letter) {
+      const target = state.ui.blankFor;
+      setUi({ sheet: null, blankFor: null });
+      if (target && letter) actions.place(target.tileId, target.x, target.y, letter);
+    },
+
+    play() {
+      if (!state.view) return;
+      if (state.local.exchange.active) return actions.confirmExchange();
+      const { placements, evaluation } = state.local;
+      if (!placements.length) return toast(ERROR_TEXT.no_tiles);
+      if (evaluation && !evaluation.ok) return toast(errorText(evaluation.error, evaluation.word), 'bad');
+      submit({ type: 'move', placements: placements.map(toPlacement) });
+    },
+
+    pass() {
+      submit({ type: 'pass' });
+    },
+
+    toggleExchange() {
+      const v = state.view;
+      if (!v || state.local.awaitingHost) return;
+      if (state.local.exchange.active) return setLocal({ exchange: { active: false, tileIds: [] } });
+      if (!myTurn()) return toast(ERROR_TEXT.not_your_turn, 'bad');
+      if (v.bagCount < 7) return toast(ERROR_TEXT.bag_too_small, 'bad');
+      const hadPlacements = state.local.placements.length > 0;
+      setLocal({ exchange: { active: true, tileIds: [] }, placements: [], selected: null });
+      if (hadPlacements) placementsChanged();
+    },
+
+    toggleExchangeTile(tileId) {
+      const { active, tileIds } = state.local.exchange;
+      if (!active || !state.view?.rack.some((t) => t.id === tileId)) return;
+      setLocal({ exchange: { active, tileIds: tileIds.includes(tileId) ? tileIds.filter((id) => id !== tileId) : [...tileIds, tileId] } });
+    },
+
+    confirmExchange() {
+      const { active, tileIds } = state.local.exchange;
+      if (!active) return;
+      if (!tileIds.length) return toast('Pick tiles to swap');
+      submit({ type: 'exchange', tileIds });
+    },
+
+    ready() {
+      if (state.role === 'host' && state.me) markReady(state.me);
+      else if (state.role === 'client') send({ t: 'intent', intent: { type: 'ready' } });
+    },
+
+    rematch() {
+      if (isAuthority() && state.me) markRematch(state.me);
+      else if (state.role === 'client') send({ t: 'intent', intent: { type: 'rematch' } });
+    },
+
+    reconnect() {
+      if (state.role === 'host') {
+        openHostLink(state.pair.method);
+        if (state.pair.method === 'manual') set({ screen: 'pair' });
+      } else if (state.role === 'client') {
+        if (room) return openClientRelay(room);
+        closeLink();
+        set({ screen: 'pair' });
+        needOffer();
+      }
+    },
+
+    openSheet(sheet) {
+      setUi({ sheet });
+    },
+
+    closeSheet() {
+      setUi({ sheet: null, blankFor: null, overDismissed: state.ui.overDismissed || state.ui.sheet === 'over' });
+    },
+
+    dismissOver() {
+      setUi({ sheet: state.ui.sheet === 'over' ? null : state.ui.sheet, overDismissed: true });
+    },
+
+    dismissToast(id) {
+      dropToast(id);
+    },
+
+    downloadDict(key) {
+      fetchDict(key);
+    },
+
+    applyUpdate() {
+      deps.sw.applyUpdate();
+    },
+
+    copy(text) {
+      deps.env.copy(text).then(
+        () => toast('Copied', 'good'),
+        () => toast('Copy failed', 'bad'),
+      );
+    },
+  };
+
+  // ---- boot ----
+
+  deps.sw.register(() => set({ diag: { ...state.diag, updateReady: true } }));
+  deps.env.onOnlineChange((isOnline) => {
+    set({ diag: { ...state.diag, online: isOnline } });
+    setPair({ relayAvailable: relayAvailable() });
+    if (isOnline && wordsKey && state.dicts[wordsKey].state === 'error') fetchDict(wordsKey);
+    prefetchDict();
+  });
+  deps.env.onHide(() => {
+    persistNow();
+  });
+  deps.dict.status().then(
+    (status) => {
+      // Keys already touched by a download keep their live state.
+      const entry = (k: DictKey): AppState['dicts'][DictKey] =>
+        state.dicts[k].state !== 'unknown' ? state.dicts[k] : status[k]?.ready ? { state: 'ready', words: status[k].words } : { state: 'missing' };
+      set({ dicts: { en: entry('en'), ru: entry('ru'), 'ru-strict': entry('ru-strict') } });
+      prefetchDict();
+    },
+    (e) => log(`dictionary status failed: ${describe(e)}`),
+  );
+  deps.storage.load().then(
+    (snap) => {
+      if (saved || !savedSummary(snap).exists) return;
+      saved = snap;
+      set({ saved: savedSummary(snap) });
+    },
+    (e) => log(`load failed: ${describe(e)}`),
+  );
+  const joinRoom = deps.net.roomFromLocation();
+  if (joinRoom) actions.join(joinRoom);
+
+  return {
+    getState: () => state,
+    actions,
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+  };
+}

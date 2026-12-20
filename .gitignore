@@ -23,13 +23,10 @@ dist-ssr
 *.sln
 *.sw?
 
-# Dictionary processing
-scripts/data/raw/
-scripts/data/*.txt
-scripts/data/*.csv
-# Compressed dictionaries are stored in assets branch, not main branch
-public/dicts/*.json.gz
-# Keep uncompressed dictionaries in public/dicts/*.json for local development
+# Dictionary processing: raw sources and parse output (published to the assets branch, never committed)
+scripts/data/
+public/dicts/
+# Dev server dictionary cache
 .dev-assets/
 
 # Local QA screenshots

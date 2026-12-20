@@ -6,6 +6,7 @@ on:
     # Run weekly on Monday at 2 AM UTC
     - cron: "0 2 * * 1"
   push:
+    branches: [main] # a feature branch must never publish to the assets branch
     paths:
       - "scripts/download-dicts.js"
       - "scripts/parse-dicts.js"
@@ -26,7 +27,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - name: Install dependencies
