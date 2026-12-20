@@ -270,16 +270,18 @@ function iceGathered(pc: RTCPeerConnection): Promise<void> {
 //
 // Every host offer starts an attempt with a deadline. An attempt that fails or runs out escalates, one step each time:
 // first ask the relay for TURN servers ({t:'turn-request'}; it may answer {t:'turn-denied'}), then carry the game over the
-// relay socket ({t:'game'} frames) and tell the client with a 'fallback' signal. Frames stay for the life of the link, so
-// messages never race across two paths. A host reload (a fresh link) tries direct again; its offer takes the client off
-// frames as well.
+// relay socket ({t:'game'} frames) and tell the client with a 'fallback' signal. The client drops its peer connection and
+// answers 'fallback-ack'; only then does the host count the link as up and send game frames, so nothing the host sends
+// can reach a client still using the old channel. Frames stay for the life of the link, so messages never race across two
+// paths. A host reload (a fresh link) tries direct again; its offer takes the client off frames as well.
 
 type Signal =
   | { kind: 'hello'; pc: string | null; healthy: boolean }
   | { kind: 'offer'; pc: string; n: number; restart: boolean; sdp: string }
   | { kind: 'answer'; pc: string; n: number; sdp: string }
   | { kind: 'ice'; pc: string; candidate: RTCIceCandidateInit }
-  | { kind: 'fallback' };
+  | { kind: 'fallback' }
+  | { kind: 'fallback-ack' };
 
 interface RelayMessage {
   t?: string;
@@ -314,6 +316,8 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
   let queue = Promise.resolve();
   /** The game travels as relay frames: no peer connection from here on. */
   let frames = false;
+  /** Host: the client confirmed frames since it last (re)joined. */
+  let framesAcked = false;
   // Host only.
   let attemptTimer: ReturnType<typeof setTimeout> | undefined;
   let turnAsked = false;
@@ -332,7 +336,8 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
   function refresh() {
     const state = pc?.connectionState;
     const direct = core.channelOpen() && state !== 'disconnected' && state !== 'failed';
-    if (direct || (frames && socketOpen && peerPresent)) {
+    if (direct) endAttempt(); // only a usable data channel ends an attempt, not a connected transport alone
+    if (direct || (frames && socketOpen && peerPresent && (role === 'client' || framesAcked))) {
       everConnected = true;
       core.setStatus('connected');
     } else if (fatal) {
@@ -414,6 +419,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
       core.receive(msg.data);
     } else if (msg?.t === 'peer') {
       peerPresent = msg.present === true;
+      if (!peerPresent) framesAcked = false; // a returning client confirms frames again
       log(`opponent ${peerPresent ? 'present' : 'absent'}`);
       if (peerPresent && role === 'client') sendHello();
       refresh();
@@ -442,7 +448,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
 
   /** The link's send path while the data channel is not open. */
   function sendFrame(data: string): boolean {
-    if (!frames || !socketOpen || !peerPresent) return false;
+    if (!frames || !socketOpen || !peerPresent || (role === 'host' && !framesAcked)) return false;
     socket!.send(JSON.stringify({ t: 'game', data }));
     return true;
   }
@@ -476,9 +482,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
       if (pc !== next) return;
       log(`connection ${next.connectionState}`);
       clearTimeout(iceTimer);
-      if (next.connectionState === 'connected') {
-        endAttempt();
-      } else if (next.connectionState === 'disconnected') {
+      if (next.connectionState === 'disconnected') {
         iceTimer = setTimeout(recover, ICE_GRACE_MS);
       } else if (next.connectionState === 'failed') {
         // A host attempt that fails escalates; a connection that worked and then failed first tries an ICE restart.
@@ -592,6 +596,13 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
 
   async function hostSignal(signal: Signal) {
     if (signal.kind === 'hello') return renegotiate(signal.pc, signal.healthy);
+    if (signal.kind === 'fallback-ack') {
+      if (frames && !framesAcked) {
+        framesAcked = true;
+        refresh();
+      }
+      return;
+    }
     if (!pc || !('pc' in signal) || signal.pc !== pcId) return;
     if (signal.kind === 'answer' && signal.n === offerSeq && pc.signalingState === 'have-local-offer') {
       await pc.setRemoteDescription({ type: 'answer', sdp: signal.sdp });
@@ -634,9 +645,14 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
 
   async function clientSignal(signal: Signal) {
     if (signal.kind === 'fallback') {
+      // The ack goes first, so the host is ready for frames before the app's hello arrives as one.
+      sendSignal({ kind: 'fallback-ack' });
       if (frames) return;
-      frames = true;
+      // Through 'reconnecting', even if the old channel still looked open: the app then forgets an intent that may have
+      // gone out on it, and says hello again once the link is up on frames.
       closePc();
+      core.setStatus('reconnecting', 'Switching to the relay');
+      frames = true;
       log('carrying the game over the relay');
       refresh();
     } else if (signal.kind === 'offer') {

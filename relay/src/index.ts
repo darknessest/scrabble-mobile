@@ -111,6 +111,8 @@ function otherRole(role: Role): Role {
 export class Room extends DurableObject<Env> {
   // Per-socket message counts. Lost when the object hibernates, which only happens after a quiet spell anyway.
   private rates = new Map<WebSocket, { since: number; count: number }>();
+  /** When the last game frame passed. In memory: it only has to outlive a broker call, which keeps the object awake. */
+  private framesAt = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -157,6 +159,7 @@ export class Room extends DurableObject<Env> {
       this.forward(role, JSON.stringify({ t: 'signal', data: envelope.data }));
     } else if (envelope?.t === 'game' && typeof envelope.data === 'string') {
       // Game frames mean the link gave up on WebRTC for good: stop renewing TURN credentials nobody uses.
+      this.framesAt = Date.now();
       if (this.ctx.storage.kv.get('turn') !== undefined) {
         this.ctx.storage.kv.delete('turn');
         await this.schedule();
@@ -191,7 +194,9 @@ export class Room extends DurableObject<Env> {
     const turn = this.turn();
     if (turn && turn.expiresAt - Date.now() < TURN_ROTATE_MS) {
       const host = this.sockets('host')[0];
+      const askedAt = Date.now();
       const grant = await this.broker().issue(this.infoOf(host).client, true);
+      if (this.framesAt >= askedAt) return this.schedule(); // the game moved to frames meanwhile
       if (grant.ok) this.useTurn({ iceServers: grant.iceServers, expiresAt: grant.expiresAt });
       // Refused (budget, breaker): the link drops when the credentials expire, and the host falls back to game frames.
       else this.ctx.storage.kv.delete('turn');
@@ -216,6 +221,7 @@ export class Room extends DurableObject<Env> {
     }
     this.ctx.storage.kv.put('turnAskedAt', now);
     const grant = await this.broker().issue(this.infoOf(ws).client, false);
+    if (this.framesAt >= now) return; // the game moved to frames meanwhile; the credential expires unused
     if (!grant.ok) return ws.send(JSON.stringify({ t: 'turn-denied', reason: grant.reason }));
     this.useTurn({ iceServers: grant.iceServers, expiresAt: grant.expiresAt });
     await this.schedule();

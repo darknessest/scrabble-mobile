@@ -34,8 +34,10 @@ export const TURN_TTL_S = 15 * 60;
 const MAX_OUTSTANDING = 20; // unexpired, unrevoked credentials at any moment
 const DAILY_ISSUE = 100; // credentials per UTC day, rotations included
 const IP_DAILY_ISSUE = 6; // first-time grants per client key (IPv4 or IPv6 /64) per UTC day
+const CLIENT_DAILY_RENEWALS = 24; // renewals per client key per UTC day: about 6 hours of relayed play
 const METER_MS = 60_000; // usage check interval while any credential is live
 const READING_MAX_AGE_MS = 3 * 60_000; // older than this, issuing waits for a fresh reading
+const METER_BACKOFF_MS = 30_000; // after a failed reading, requests are refused without querying again
 const DAY_EGRESS_CAP = 5e9; // bytes; over it, TURN is off until 00:00 UTC
 const MONTH_EGRESS_CAP = 100e9; // bytes; over it, TURN is off until the 1st (Cloudflare's free tier is 1,000 GB)
 const CREDENTIAL_EGRESS_CAP = 200e6; // bytes per credential per day; a relayed game uses a few MB an hour
@@ -57,6 +59,7 @@ interface DayCount {
   day: string;
   issued: number;
   perKey: Record<string, number>;
+  renewals: Record<string, number>;
 }
 
 export function turnConfigured(env: BrokerEnv): boolean {
@@ -66,6 +69,8 @@ export function turnConfigured(env: BrokerEnv): boolean {
 export class TurnBroker extends DurableObject<BrokerEnv> {
   /** Grants between their budget check and their row insert, so concurrent requests cannot overshoot MAX_OUTSTANDING. */
   private pending = 0;
+  private metering: Promise<void> | null = null;
+  private meterFailedAt = 0;
 
   constructor(ctx: DurableObjectState, env: BrokerEnv) {
     super(ctx, env);
@@ -74,29 +79,22 @@ export class TurnBroker extends DurableObject<BrokerEnv> {
     );
   }
 
-  /** `client` is the requester's IPv4 address or IPv6 /64. Rotations of a running game skip the per-client budget. */
+  /** `client` is the requester's IPv4 address or IPv6 /64. Renewals for a running game have their own per-client budget. */
   async issue(client: string, rotation: boolean): Promise<Grant> {
     if (!turnConfigured(this.env)) return { ok: false, reason: 'unavailable' };
     if (this.tripped()) return { ok: false, reason: 'off' };
-    const reading = this.ctx.storage.kv.get<Reading>('reading');
-    if (!reading || Date.now() - reading.at > READING_MAX_AGE_MS) {
-      try {
-        await this.meter();
-      } catch (err) {
-        console.error(`TURN meter: ${String(err)}`);
-        return { ok: false, reason: 'unmetered' };
-      }
-      if (this.tripped()) return { ok: false, reason: 'off' };
-    }
-    if (this.outstanding() + this.pending >= MAX_OUTSTANDING) return { ok: false, reason: 'busy' };
-    const now = Date.now();
-    const blocked = this.ctx.storage.kv.get<Record<string, number>>('blocked') ?? {};
-    const count = this.dayCount(now);
-    if (count.issued >= DAILY_ISSUE || (blocked[client] ?? 0) > now) return { ok: false, reason: 'limit' };
-    if (!rotation && (count.perKey[client] ?? 0) >= IP_DAILY_ISSUE) return { ok: false, reason: 'limit' };
+    // Cheap checks first, so a request that would be refused anyway costs no analytics call.
+    const refused = this.refusal(client, rotation);
+    if (refused) return refused;
+    if (!(await this.freshReading())) return { ok: false, reason: 'unmetered' };
+    if (this.tripped()) return { ok: false, reason: 'off' };
+    const refusedNow = this.refusal(client, rotation); // again: other requests ran during the await
+    if (refusedNow) return refusedNow;
     // Spend the budget before the request, so a failed or concurrent mint cannot be retried past it.
+    const count = this.dayCount(Date.now());
     count.issued += 1;
-    if (!rotation) count.perKey[client] = (count.perKey[client] ?? 0) + 1;
+    const perClient = rotation ? count.renewals : count.perKey;
+    perClient[client] = (perClient[client] ?? 0) + 1;
     this.ctx.storage.kv.put('day', count);
     this.pending += 1;
     try {
@@ -110,6 +108,12 @@ export class TurnBroker extends DurableObject<BrokerEnv> {
         client,
         expiresAt,
       );
+      // The breaker may have tripped, or this client been blocked, while Cloudflare minted: their revocation could not see
+      // this credential yet, so it goes now and is never handed out.
+      if (this.tripped() || this.isBlocked(client, Date.now())) {
+        await this.revoke(username);
+        return { ok: false, reason: this.tripped() ? 'off' : 'limit' };
+      }
       if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + METER_MS);
       return { ok: true, iceServers, expiresAt };
     } catch (err) {
@@ -123,7 +127,7 @@ export class TurnBroker extends DurableObject<BrokerEnv> {
   /** Meters every METER_MS while any credential is live; nothing runs while TURN is unused. */
   async alarm() {
     try {
-      await this.meter();
+      await this.meterOnce();
     } catch (err) {
       console.error(`TURN meter: ${String(err)}`);
     }
@@ -131,6 +135,48 @@ export class TurnBroker extends DurableObject<BrokerEnv> {
     // Keep a day of history: per-credential usage is summed per UTC day.
     this.ctx.storage.sql.exec('DELETE FROM creds WHERE expires_at < ?', now - BLOCK_MS);
     if (this.outstanding() > 0) await this.ctx.storage.setAlarm(now + METER_MS);
+  }
+
+  /** The budget a new credential would break, if any. */
+  private refusal(client: string, rotation: boolean): Grant | null {
+    if (this.outstanding() + this.pending >= MAX_OUTSTANDING) return { ok: false, reason: 'busy' };
+    const now = Date.now();
+    const count = this.dayCount(now);
+    if (count.issued >= DAILY_ISSUE || this.isBlocked(client, now)) return { ok: false, reason: 'limit' };
+    const used = (rotation ? count.renewals : count.perKey)[client] ?? 0;
+    if (used >= (rotation ? CLIENT_DAILY_RENEWALS : IP_DAILY_ISSUE)) return { ok: false, reason: 'limit' };
+    return null;
+  }
+
+  private isBlocked(client: string, now: number): boolean {
+    return (this.ctx.storage.kv.get<Record<string, number>>('blocked')?.[client] ?? 0) > now;
+  }
+
+  /** True with a reading younger than READING_MAX_AGE_MS, taking one if needed; false while analytics is failing. */
+  private async freshReading(): Promise<boolean> {
+    const reading = this.ctx.storage.kv.get<Reading>('reading');
+    if (reading && Date.now() - reading.at <= READING_MAX_AGE_MS) return true;
+    if (Date.now() - this.meterFailedAt < METER_BACKOFF_MS) return false;
+    try {
+      await this.meterOnce();
+      return true;
+    } catch (err) {
+      console.error(`TURN meter: ${String(err)}`);
+      return false;
+    }
+  }
+
+  /** One analytics query at a time, shared by every request and the alarm waiting for it. */
+  private meterOnce(): Promise<void> {
+    this.metering ??= this.meter()
+      .catch((err: unknown) => {
+        this.meterFailedAt = Date.now();
+        throw err;
+      })
+      .finally(() => {
+        this.metering = null;
+      });
+    return this.metering;
   }
 
   private tripped(): boolean {
@@ -148,7 +194,7 @@ export class TurnBroker extends DurableObject<BrokerEnv> {
   private dayCount(now: number): DayCount {
     const day = utcDay(now);
     const stored = this.ctx.storage.kv.get<DayCount>('day');
-    return stored?.day === day ? stored : { day, issued: 0, perKey: {} };
+    return stored?.day === day ? { ...stored, renewals: stored.renewals ?? {} } : { day, issued: 0, perKey: {}, renewals: {} };
   }
 
   private async mint(): Promise<IceServer[]> {

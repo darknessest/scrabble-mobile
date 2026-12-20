@@ -86,16 +86,21 @@ itself, in `src/turnBroker.ts`, one global Durable Object that alone holds the T
 - **It refuses to issue unless it can measure.** Without all four secrets, or without a usage reading from the last three
   minutes (GraphQL Analytics, dataset `callsTurnUsageAdaptiveGroups`, egress for this key), it issues nothing, and players
   fall back to relay frames.
-- **Cutoff.** While any credential is live it reads usage every minute. Over 5 GB in a UTC day, TURN is off until midnight
-  UTC; over 100 GB in a month, until the 1st. Either way it revokes every live credential. A single credential over 200 MB in
-  a day is revoked and its client blocked for a day; a real game uses a few MB an hour.
-- **Short credentials.** 15 minutes. Cloudflare stops billing at expiry even if a revocation lags, so the worst overrun after
-  a trip is what an attacker relays in about 16 minutes.
-- **Budgets.** At most 20 live credentials, 100 a day, and 6 first grants per client (IPv4 address or IPv6 /64) a day.
+- **Reactive cutoffs.** While any credential is live it reads usage every minute. Over 5 GB in a UTC day, TURN is off until
+  midnight UTC; over 100 GB in a month, until the 1st. Either way it revokes every live credential, including one being minted
+  at that moment. A single credential over 200 MB in a day is revoked and its client blocked for a day; a real game uses a
+  few MB an hour. Analytics lag the traffic (Cloudflare documents about 30 seconds), so these thresholds stop usage after the
+  fact, not before it.
+- **Short credentials.** 15 minutes. Cloudflare stops billing at expiry even if a revocation lags, so traffic after a cutoff
+  is bounded by what live credentials can carry until they expire.
+- **Budgets.** At most 20 live credentials, 100 a day, 6 first grants and 24 renewals per client (IPv4 address or IPv6 /64)
+  a day. Requests over a budget are refused before any analytics call, analytics calls are shared, and after a failed
+  reading requests are refused for 30 seconds without querying again.
 
-Worst case: an attacker has to push about 8 Gbps through Cloudflare's per-allocation limits (50–100 Mbps each) before the
-cutoff can let the month past the free 1,000 GB, and then TURN stays off until the 1st. The cost of an attack is mostly that
-TURN is unavailable to everyone until the reset; games still connect over relay frames.
+None of this is a hard spending cap: Cloudflare offers none for TURN, its throughput limits apply per allocation, and the
+free 1,000 GB is shared with anything else on the account that uses Realtime. The monthly cutoff sits at a tenth of the free
+tier to leave room for the reaction time. The likely cost of an attack is that TURN is unavailable to everyone until the
+reset; games still connect over relay frames.
 
 Emergency stop: `npx wrangler secret delete TURN_KEY_API_TOKEN` (the broker then issues nothing; live credentials expire
 within 15 minutes). Deleting the TURN key in the dashboard is not an immediate cutoff.
