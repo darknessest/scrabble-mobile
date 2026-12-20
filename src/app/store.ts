@@ -1,7 +1,7 @@
 // The app state store. Solo and host devices are the session authority: every action, local or remote, goes through
 // core/rules applyAction here. A client only sends intents and drafts and renders what the host broadcasts.
 
-import { applyAction, endNoMoves, evaluate, newGame, resolvePlacements, toView } from '../core/rules';
+import { applyAction, endIfScoreless, endNoMoves, evaluate, newGame, resolvePlacements, toView } from '../core/rules';
 import { alphabet, shuffle } from '../core/tiles';
 import type { Action, ApplyResult, Evaluation, GameState, GameView, MoveError, PlayerId } from '../core/types';
 import { dictKeyFor } from '../dict/dictionary';
@@ -750,7 +750,8 @@ export function createApp(deps: AppDeps): App {
         return;
       }
       if (!snap.game) return;
-      game = snap.game;
+      // A migrated save can arrive past the scoreless limit: end it here, so the game-over sheet shows the result.
+      game = endIfScoreless(snap.game);
       const isHost = role === 'host';
       // A ready countdown does not survive a reload, so both players confirm again.
       const s = isHost && !session.started ? { ...session, ready: flags(game.players, false) } : session;

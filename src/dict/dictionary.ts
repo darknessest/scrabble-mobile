@@ -91,18 +91,17 @@ async function adoptLegacy(key: DictKey): Promise<DictMeta | null> {
   } catch (err) {
     console.warn(`[dict] dropping the previous app's ${key}`, err);
   }
-  let meta: DictMeta | null = null;
-  if (words?.size) {
-    try {
-      meta = await store(key, words);
-    } catch (err) {
-      // Keep the parked copy (e.g. quota): the next read retries the conversion.
-      console.warn(`[dict] could not convert the previous app's ${key}`, err);
-      return null;
-    }
+  if (!words?.size) {
+    await idbDelete('dicts', legacyKey).catch(() => undefined);
+    return null;
   }
-  await idbDelete('dicts', legacyKey).catch(() => undefined);
-  return meta;
+  try {
+    return await store(key, words); // removes the parked copy once stored
+  } catch (err) {
+    // Keep the parked copy (e.g. quota): the next read retries the conversion.
+    console.warn(`[dict] could not convert the previous app's ${key}`, err);
+    return null;
+  }
 }
 
 function shared(key: DictKey, load: () => Promise<LoadedDict>): Promise<LoadedDict> {
@@ -153,6 +152,8 @@ async function store(key: DictKey, words: Set<string>): Promise<DictMeta> {
   const meta: DictMeta = { format: FORMAT, words: words.size, savedAt: Date.now() };
   await idbPut('dicts', key, [...words].join('\n'));
   await idbPut('dicts', `${key}:meta`, meta);
+  // Converted or freshly downloaded: either way the previous app's parked copy is no longer needed.
+  await idbDelete('dicts', LEGACY_DICT_PREFIX + key).catch(() => undefined);
   return meta;
 }
 

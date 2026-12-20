@@ -2,7 +2,6 @@
 // Only solo and host games carry the full state; a client re-syncs from its host, so its snapshot is dropped.
 
 import type { Board, EndReason, GameEnded, GameState, HistoryEntry, LastMove, PlayerId, Tile } from '../core/types';
-import { endIfScoreless } from '../core/rules';
 import type { Snapshot } from './persist';
 
 interface LegacyTile {
@@ -85,7 +84,7 @@ function migrate(record: unknown): Snapshot | null {
   const minWordLength = Math.max(2, Math.floor(Number(meta.minWordLength) || 2));
   const ended = meta.gameOver ? endedState(END_REASONS[meta.gameOver.reason], players, racks, scores) : null;
 
-  const game: GameState = endIfScoreless({
+  const game: GameState = {
     sessionId: state.sessionId,
     language: state.language,
     rules: { minWordLength },
@@ -100,7 +99,7 @@ function migrate(record: unknown): Snapshot | null {
     lastMove: lastMove(state.lastMove, history),
     history,
     ended,
-  });
+  };
 
   const twoPlayer = players.length === 2;
   const started = !twoPlayer || meta.gameStartAt !== null;

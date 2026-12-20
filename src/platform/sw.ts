@@ -37,7 +37,16 @@ export function registerServiceWorker(onUpdateReady: () => void): void {
 
 /** Activates the waiting version and reloads once it controls the page. */
 export function applyUpdate(): void {
-  if (!waiting) return;
-  navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
-  waiting.postMessage('SKIP_WAITING');
+  const worker = waiting;
+  if (!worker) return;
+  const sw = navigator.serviceWorker;
+  // Another tab may have applied it already: then this page only needs the reload.
+  if (sw.controller === worker || worker.state === 'activated') return location.reload();
+  const onChange = () => {
+    if (sw.controller !== worker) return; // a later release, not the one this button applied
+    sw.removeEventListener('controllerchange', onChange);
+    location.reload();
+  };
+  sw.addEventListener('controllerchange', onChange);
+  worker.postMessage('SKIP_WAITING');
 }

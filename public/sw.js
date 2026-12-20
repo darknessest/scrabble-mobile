@@ -43,8 +43,18 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (PRECACHED.has(url.origin + url.pathname)) event.respondWith(fromCache(url.origin + url.pathname, request));
   // An older build's file (a tab opened before the update): serve it from that build's cache.
-  else if (url.origin === self.location.origin) event.respondWith(caches.match(request).then((hit) => hit ?? fetch(request)));
+  else if (request.url.startsWith(self.registration.scope)) event.respondWith(fromOldBuild(request));
 });
+
+/** Looks only in this app's other build caches (the origin's CacheStorage may hold other apps' caches). */
+async function fromOldBuild(request) {
+  for (const key of await caches.keys()) {
+    if (!key.startsWith(CACHE_PREFIX) || key === CACHE) continue;
+    const hit = await (await caches.open(key)).match(request, { ignoreSearch: true });
+    if (hit) return hit;
+  }
+  return fetch(request);
+}
 
 async function fromCache(key, request) {
   const cache = await caches.open(CACHE);
