@@ -1,5 +1,6 @@
 // WebRTC link to the other device: one reliable, ordered data channel (created by the host) carrying JSON WireMessages.
 // Relay links signal through the relay with trickle ICE and recover on their own; manual links exchange two compact codes.
+// A relay may also hand out TURN servers ({t:'turn'}); relay links use them for every connection after that.
 
 import type { LinkStatus } from '../app/types';
 import type { WireMessage } from './protocol';
@@ -131,6 +132,41 @@ function parseWire(data: unknown): WireMessage | null {
   }
 }
 
+/** The relay's iceServers if they have the right shape, else null. */
+function validIceServers(value: unknown): RTCIceServer[] | null {
+  if (!Array.isArray(value) || value.length === 0) return null;
+  const ok = value.every((entry: unknown) => {
+    if (typeof entry !== 'object' || entry === null) return false;
+    const { urls, username, credential } = entry as Record<string, unknown>;
+    const urlList = Array.isArray(urls) ? urls : [urls];
+    return (
+      urlList.length > 0 &&
+      urlList.every((url) => typeof url === 'string') &&
+      (username === undefined || typeof username === 'string') &&
+      (credential === undefined || typeof credential === 'string')
+    );
+  });
+  return ok ? (value as RTCIceServer[]) : null;
+}
+
+/** Whether the connection's selected candidate pair goes through a TURN server on either side. */
+async function relayed(pc: RTCPeerConnection): Promise<boolean> {
+  const stats = await pc.getStats();
+  let pairId: string | undefined;
+  stats.forEach((report) => {
+    if (report.type === 'transport' && report.selectedCandidatePairId) pairId = report.selectedCandidatePairId;
+  });
+  if (!pairId) {
+    // Firefox has no transport stats; it marks the pair instead.
+    stats.forEach((report) => {
+      if (report.type === 'candidate-pair' && (report.selected || report.nominated) && report.state === 'succeeded') pairId ??= report.id;
+    });
+  }
+  const pair = pairId ? stats.get(pairId) : undefined;
+  if (!pair) return false;
+  return [pair.localCandidateId, pair.remoteCandidateId].some((id) => stats.get(id)?.candidateType === 'relay');
+}
+
 function prefixed(log: LinkOptions['log'], prefix: string) {
   return (line: string) => log?.(`[${prefix}] ${line}`);
 }
@@ -226,11 +262,12 @@ interface RelayMessage {
   t?: string;
   present?: boolean;
   data?: Signal;
+  iceServers?: unknown;
 }
 
 export function createRelayLink(options: RelayLinkOptions): PeerLink {
   const { role } = options;
-  const iceServers = options.iceServers ?? DEFAULT_ICE_SERVERS;
+  let iceServers = options.iceServers ?? DEFAULT_ICE_SERVERS;
   const log = prefixed(options.log, `relay ${role}`);
   const base = options.relayUrl.replace(/^http/, 'ws').replace(/\/+$/, '');
   const url = `${base}/room/${encodeURIComponent(options.room)}?role=${role}&token=${encodeURIComponent(options.token)}`;
@@ -342,6 +379,9 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
       log(`opponent ${peerPresent ? 'present' : 'absent'}`);
       if (peerPresent && role === 'client') sendHello();
       refresh();
+    } else if (msg?.t === 'turn') {
+      const servers = validIceServers(msg.iceServers);
+      if (servers) useIceServers(servers);
     } else if (msg?.t === 'signal' && msg.data) {
       const signal = msg.data;
       run(() => (role === 'host' ? hostSignal(signal) : clientSignal(signal)));
@@ -378,6 +418,29 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
       refresh();
     };
     return next;
+  }
+
+  /** New servers apply to the next connection and the next ICE restart. The relay rotates them before they expire, and an
+   * expired credential ends a relayed path, so the host moves a relayed connection onto them right away. */
+  function useIceServers(servers: RTCIceServer[]) {
+    if (JSON.stringify(servers) === JSON.stringify(iceServers)) return; // the same credentials again after a re-join
+    iceServers = servers;
+    log(`got ${servers.length} ICE server entries from the relay`);
+    if (!pc) return;
+    try {
+      pc.setConfiguration({ ...pc.getConfiguration(), iceServers });
+    } catch (err) {
+      log(`could not apply ICE servers: ${String(err)}`);
+      return;
+    }
+    const target = pc;
+    if (role === 'host') {
+      run(async () => {
+        if (pc === target && target.signalingState === 'stable' && core.channelOpen() && (await relayed(target))) {
+          await sendOffer(true);
+        }
+      });
+    }
   }
 
   function closePc() {

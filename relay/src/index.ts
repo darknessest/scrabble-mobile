@@ -2,6 +2,8 @@
 // socket of a role binds that role to its device token; later sockets of the role are let in only with the same token.
 // It forwards {t:'signal'} envelopes to the other role and announces presence with {t:'peer', present}. Game traffic never
 // passes through here: once the WebRTC data channel is open, the relay is only needed again to recover a dropped link.
+// With a Cloudflare Realtime TURN key configured, each room also hands its sockets short-lived TURN credentials
+// ({t:'turn', iceServers}) before any presence notice, and rotates them while both players stay connected.
 
 import { DurableObject } from 'cloudflare:workers';
 
@@ -11,6 +13,21 @@ interface Env {
   ALLOWED_ORIGINS: string;
   /** Upgrades per client IP. Absent in local dev without the binding: no limit then. */
   UPGRADE_LIMITER?: RateLimit;
+  /** Cloudflare Realtime TURN key (both secrets). Without them, rooms send no TURN credentials and clients use STUN only. */
+  TURN_KEY_ID?: string;
+  TURN_KEY_API_TOKEN?: string;
+}
+
+interface IceServer {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+
+/** Cached per room in storage; deleted with the room. */
+interface TurnCredentials {
+  iceServers: IceServer[];
+  expiresAt: number;
 }
 
 type Role = 'host' | 'client';
@@ -24,6 +41,11 @@ const IDLE_MS = 30 * 60_000;
 const CLOSE_REPLACED = 4000;
 const CLOSE_EXPIRED = 4001;
 const CLOSE_TAKEN = 4003;
+// TURN credentials. Cloudflare drops relayed sessions once their credential expires, so rooms rotate them ahead of time:
+// the alarm runs every IDLE_MS while both players are connected and re-mints when less than TURN_ROTATE_MS is left.
+const TURN_TTL_S = 4 * 3600;
+const TURN_ROTATE_MS = 60 * 60_000;
+const TURN_MINT_TIMEOUT_MS = 3000;
 
 export default {
   async fetch(request, env) {
@@ -65,6 +87,16 @@ function reject(code: number, reason: string): Response {
   return new Response(null, { status: 101, webSocket: client });
 }
 
+function turnMessage(turn: TurnCredentials): string {
+  return JSON.stringify({ t: 'turn', iceServers: turn.iceServers });
+}
+
+/** Browsers refuse port 53, so such URLs only cost a timeout. Cloudflare has listed turn:…:53 in the past. */
+function withoutPort53(server: IceServer): IceServer[] {
+  const urls = (Array.isArray(server.urls) ? server.urls : [server.urls]).filter((url) => !/:53(\?|$)/.test(url));
+  return urls.length ? [{ ...server, urls }] : [];
+}
+
 function otherRole(role: Role): Role {
   return role === 'host' ? 'client' : 'host';
 }
@@ -87,9 +119,12 @@ export class Room extends DurableObject<Env> {
     const bound = this.ctx.storage.kv.get<string>(`token:${role}`);
     if (bound === undefined) this.ctx.storage.kv.put(`token:${role}`, token);
     else if (bound !== token) return reject(CLOSE_TAKEN, 'role taken by another device');
+    const turn = await this.turnCredentials();
     for (const old of this.ctx.getWebSockets(role)) old.close(CLOSE_REPLACED, 'replaced by a newer connection');
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server, [role]);
+    // Before presence: a client says hello on presence and the host negotiates on hello, so both have the servers by then.
+    if (turn) server.send(turnMessage(turn));
     const others = this.sockets(otherRole(role));
     server.send(presence(others.length > 0));
     others.forEach((ws) => ws.send(presence(true)));
@@ -124,7 +159,12 @@ export class Room extends DurableObject<Env> {
 
   /** Fires IDLE_MS after the last join or leave. A room with both players stays; anything else is closed and wiped. */
   async alarm() {
-    if (this.sockets('host').length > 0 && this.sockets('client').length > 0) return this.armExpiry();
+    if (this.sockets('host').length > 0 && this.sockets('client').length > 0) {
+      const before = this.ctx.storage.kv.get<TurnCredentials>('turn')?.expiresAt;
+      const turn = await this.turnCredentials();
+      if (turn && turn.expiresAt !== before) [...this.sockets('host'), ...this.sockets('client')].forEach((ws) => ws.send(turnMessage(turn)));
+      return this.armExpiry();
+    }
     this.ctx.getWebSockets().forEach((ws) => ws.close(CLOSE_EXPIRED, 'room expired'));
     await this.ctx.storage.deleteAll();
   }
@@ -135,6 +175,34 @@ export class Room extends DurableObject<Env> {
     // A socket replaced by a newer one of the same role is not a departure.
     if (this.sockets(role, ws).length === 0) this.sockets(otherRole(role)).forEach((peer) => peer.send(presence(false)));
     await this.armExpiry();
+  }
+
+  /** The room's cached credentials while they have TURN_ROTATE_MS left, else freshly minted ones; null without a TURN key or on failure. */
+  private async turnCredentials(): Promise<TurnCredentials | null> {
+    if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_API_TOKEN) return null;
+    const cached = this.ctx.storage.kv.get<TurnCredentials>('turn');
+    if (cached && cached.expiresAt - Date.now() >= TURN_ROTATE_MS) return cached;
+    try {
+      const response = await fetch(
+        `https://rtc.live.cloudflare.com/v1/turn/keys/${this.env.TURN_KEY_ID}/credentials/generate-ice-servers`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${this.env.TURN_KEY_API_TOKEN}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ttl: TURN_TTL_S }),
+          signal: AbortSignal.timeout(TURN_MINT_TIMEOUT_MS),
+        },
+      );
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const { iceServers } = await response.json<{ iceServers?: IceServer[] }>();
+      if (!Array.isArray(iceServers) || iceServers.length === 0) throw new Error('no iceServers in the response');
+      const fresh = { iceServers: iceServers.flatMap(withoutPort53), expiresAt: Date.now() + TURN_TTL_S * 1000 };
+      this.ctx.storage.kv.put('turn', fresh);
+      return fresh;
+    } catch (err) {
+      console.error(`TURN credentials: ${String(err)}`);
+      // Joining goes on without them; an older credential still valid for a while beats none.
+      return cached && cached.expiresAt > Date.now() ? cached : null;
+    }
   }
 
   private sockets(role: Role, except?: WebSocket): WebSocket[] {

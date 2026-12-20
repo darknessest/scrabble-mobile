@@ -96,7 +96,10 @@ the exports listed below.
   token replaces the old one (4000). The relay forwards `{t:'signal'}` envelopes to the other role and sends `{t:'peer', present}`
   presence notices. Origins are allow-listed, upgrades are rate-limited per IP (429), idle rooms expire through an alarm, and
   message sizes are capped. Game traffic never passes through the relay.
-- ICE servers default to `stun:stun.cloudflare.com:3478`. Manual mode also works with no internet at all (host candidates on the
+- ICE servers default to `stun:stun.cloudflare.com:3478`. With a Cloudflare Realtime TURN key configured, the relay sends each
+  socket `{t:'turn', iceServers}` on join (before presence) and rotates the credentials (4-hour lifetime, re-minted with under an
+  hour left) while both players are connected. Relay links use the latest servers for every new connection and ICE restart, and
+  the host restarts ICE when its current connection runs through TURN. Manual mode also works with no internet at all (host candidates on the
   LAN).
 
 ## App and view (src/app, src/ui)
