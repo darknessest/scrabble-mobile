@@ -128,6 +128,7 @@ export class Room extends DurableObject<Env> {
     const bound = this.ctx.storage.kv.get<string>(`token:${role}`);
     if (bound === undefined) this.ctx.storage.kv.put(`token:${role}`, token);
     else if (bound !== token) return reject(CLOSE_TAKEN, 'role taken by another device');
+    const replacing = this.sockets(role).length > 0;
     for (const old of this.ctx.getWebSockets(role)) old.close(CLOSE_REPLACED, 'replaced by a newer connection');
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server, [role]);
@@ -137,6 +138,8 @@ export class Room extends DurableObject<Env> {
     if (turn) server.send(turnMessage(turn));
     const others = this.sockets(otherRole(role));
     server.send(presence(others.length > 0));
+    // A replaced socket is a new device page: the other side starts over with it (e.g. its relay-frames handshake).
+    if (replacing) others.forEach((ws) => ws.send(presence(false)));
     others.forEach((ws) => ws.send(presence(true)));
     await this.touch();
     return new Response(null, { status: 101, webSocket: client });

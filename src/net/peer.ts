@@ -379,6 +379,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     socket = null;
     socketOpen = false;
     peerPresent = false;
+    framesAcked = false;
     log(`relay socket closed (${code})`);
     if (code === RELAY_REPLACED) {
       fatal = 'Opened elsewhere';

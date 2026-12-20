@@ -152,11 +152,12 @@ export class TurnBroker extends DurableObject<BrokerEnv> {
     return (this.ctx.storage.kv.get<Record<string, number>>('blocked')?.[client] ?? 0) > now;
   }
 
-  /** True with a reading younger than READING_MAX_AGE_MS, taking one if needed; false while analytics is failing. */
+  /** True with a reading younger than READING_MAX_AGE_MS, taking one if needed; false within METER_BACKOFF_MS of a failure. */
   private async freshReading(): Promise<boolean> {
+    // A failed check counts even when an older reading is still fresh: usage may be rising unseen.
+    if (Date.now() - this.meterFailedAt < METER_BACKOFF_MS) return false;
     const reading = this.ctx.storage.kv.get<Reading>('reading');
     if (reading && Date.now() - reading.at <= READING_MAX_AGE_MS) return true;
-    if (Date.now() - this.meterFailedAt < METER_BACKOFF_MS) return false;
     try {
       await this.meterOnce();
       return true;
