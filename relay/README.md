@@ -1,8 +1,9 @@
 # Signaling relay
 
 A Cloudflare Worker with one Durable Object per room. Two devices use it to find each other and swap WebRTC
-offers, answers and ICE candidates. Game traffic never passes through it: once the data channel is open, the relay is only
-needed again to recover a dropped link.
+offers, answers and ICE candidates. Normally game traffic never passes through it: once the data channel is open, the
+relay is only needed again to recover a dropped link. When two devices cannot link directly, the relay helps in two steps:
+TURN servers if configured (optional, see below), and failing that it carries the game messages itself.
 
 - `GET /health` returns `ok`.
 - `GET /room/:code?role=host|client&token=…` upgrades to a WebSocket. `:code` is a room code (`K7Q-XM2` or `K7QXM2`).
@@ -15,17 +16,21 @@ needed again to recover a dropped link.
 - One socket per role. A newer socket with the bound token replaces the older one, which is closed with code `4000`.
 - The relay forwards `{"t":"signal","data":…}` from one role to the other. It sends each side `{"t":"peer","present":…}`
   when it joins and whenever the other side joins or leaves.
-- With a TURN key configured (see below), the relay sends each socket `{"t":"turn","iceServers":[…]}` right after it joins,
-  before any presence notice. The app uses those servers for its WebRTC connections. Both roles get the room's cached
-  credentials; a room mints new ones when less than an hour is left of their 4-hour lifetime, on a join or on the half-hourly
-  alarm while both players are connected, and sends them to both sockets. Cloudflare ends relayed sessions whose credential
-  has expired, so the host restarts ICE onto the new credentials when its connection runs through TURN. If minting fails, the
-  join goes on without them (STUN only).
+- Fallback, driven by the host's app: if an offer has not connected within 10 s, the host sends `{"t":"turn-request"}`.
+  Only the host may ask, only with both players present, once a minute per room. The relay answers
+  `{"t":"turn","iceServers":[…]}` to both sockets, or `{"t":"turn-denied"}` (no TURN configured, or the broker refused).
+  If the TURN attempt fails too, or was denied, the host switches the link to game frames:
+  `{"t":"game","data":"<JSON>"}`, forwarded to the other role like signals, for the rest of that link's life.
+- A room that got TURN credentials sends them to a socket that re-joins (before presence) and renews them while both
+  players stay (alarm every 4 minutes; new ones with under 6 of their 15 minutes left). The host restarts ICE onto renewed
+  credentials when its connection runs through TURN: Cloudflare ends relayed sessions whose credential expired. The first
+  game frame ends this: the room drops its credentials and stops renewing.
 - The text message `ping` is answered with `pong` without waking the object (keepalive).
-- Limits: text messages only, 16 KB each, 60 messages per 10 s per socket. Over the limit, the socket is closed (`1009` or
-  `1008`).
+- Limits: text messages only; signals up to 16 KB, game frames up to 256 KB; 100 messages per 10 s per socket. Over a limit,
+  the socket is closed (`1009` or `1008`) and the app reconnects.
 - A room expires 30 minutes after the last join or leave unless both roles are connected. Remaining sockets are then
-  closed with `4001` and the room's storage is deleted.
+  closed with `4001` and the room's storage is deleted. A room with both players and no TURN has no alarm at all, so idle
+  rooms cost nothing while they hibernate.
 - Upgrades are limited per client IP (`CF-Connecting-IP`): 30 per 60 s, through the `UPGRADE_LIMITER` rate-limiting binding
   in `wrangler.toml` (counted per Cloudflare location). Over the limit: `429`. Without the binding there is no limit.
 - Origins come from `ALLOWED_ORIGINS` in `wrangler.toml`: a comma-separated list of exact origins, where a trailing `:*`
@@ -44,6 +49,9 @@ npm run typecheck
 ```
 
 Start the app with `VITE_RELAY_URL=http://127.0.0.1:8787 npm run dev` in the repository root.
+
+Local secrets (only for trying TURN) go in `relay/.dev.vars`, which is git-ignored, one `NAME=value` per line. Never pass
+secrets on the command line, where they end up in shell history.
 
 ## Deploy
 
@@ -65,22 +73,66 @@ If the app is served from another origin, add it to `ALLOWED_ORIGINS` and deploy
 
 ## TURN (optional)
 
-STUN is enough for most networks. Two devices both behind strict NATs (symmetric NAT, carrier-grade NAT, some corporate
-or hotel Wi-Fi) need a TURN server to reach each other. The relay can hand out short-lived credentials for
-[Cloudflare Realtime TURN](https://developers.cloudflare.com/realtime/turn/):
+STUN plus the relay's own fallback already connect every pair of devices that can reach the relay. TURN only makes the
+strict-NAT case (symmetric NAT, carrier-grade NAT, some corporate or hotel Wi-Fi) use an encrypted WebRTC path instead of
+relay frames. It is off until all four secrets below are set.
 
-1. Create a TURN key in the Cloudflare dashboard (Realtime → TURN Server → Create). It shows a key ID and an API token.
-2. Store both as Worker secrets and deploy:
+### Abuse and cost bounds
+
+Anyone who can open the page can open rooms, so nothing stops a script from requesting TURN credentials. Cloudflare's
+spending limits do not cover Realtime TURN ($0.05/GB after 1,000 GB a month, shared with the SFU). The relay bounds it
+itself, in `src/turnBroker.ts`, one global Durable Object that alone holds the TURN key:
+
+- **It refuses to issue unless it can measure.** Without all four secrets, or without a usage reading from the last three
+  minutes (GraphQL Analytics, dataset `callsTurnUsageAdaptiveGroups`, egress for this key), it issues nothing, and players
+  fall back to relay frames.
+- **Cutoff.** While any credential is live it reads usage every minute. Over 5 GB in a UTC day, TURN is off until midnight
+  UTC; over 100 GB in a month, until the 1st. Either way it revokes every live credential. A single credential over 200 MB in
+  a day is revoked and its client blocked for a day; a real game uses a few MB an hour.
+- **Short credentials.** 15 minutes. Cloudflare stops billing at expiry even if a revocation lags, so the worst overrun after
+  a trip is what an attacker relays in about 16 minutes.
+- **Budgets.** At most 20 live credentials, 100 a day, and 6 first grants per client (IPv4 address or IPv6 /64) a day.
+
+Worst case: an attacker has to push about 8 Gbps through Cloudflare's per-allocation limits (50–100 Mbps each) before the
+cutoff can let the month past the free 1,000 GB, and then TURN stays off until the 1st. The cost of an attack is mostly that
+TURN is unavailable to everyone until the reset; games still connect over relay frames.
+
+Emergency stop: `npx wrangler secret delete TURN_KEY_API_TOKEN` (the broker then issues nothing; live credentials expire
+within 15 minutes). Deleting the TURN key in the dashboard is not an immediate cutoff.
+
+### Setup
+
+1. Cloudflare dashboard → Realtime → TURN Server → Create. Use the key only for this relay. Note its key ID and API token.
+2. Cloudflare dashboard → My Profile → API Tokens → Create a custom token with one permission, Account → Account
+   Analytics → Read, for this account only. No IP filter: Workers send from varying addresses.
+3. Store the four secrets and deploy:
 
    ```sh
    cd relay
    npx wrangler secret put TURN_KEY_ID
    npx wrangler secret put TURN_KEY_API_TOKEN
+   npx wrangler secret put CF_ACCOUNT_ID        # the 32-character account ID
+   npx wrangler secret put CF_ANALYTICS_TOKEN
+   npm run deploy
    ```
 
-Without the secrets the relay sends no TURN servers and nothing else changes. TURN costs $0.05 per GB relayed after the first
-1,000 GB each month. Only connections that cannot go direct are relayed, and a game sends a few kilobytes per move. Anyone who can
-open a room can get credentials, so the exposure to misuse is what the account's usage allows; check TURN usage in the
-dashboard now and then.
+4. Optional: Billing → Billable Usage → a budget alert, as a human-level signal.
 
-For local development, pass them with `npx wrangler dev --var TURN_KEY_ID:… --var TURN_KEY_API_TOKEN:…`.
+### Secrets and public values
+
+| Value | Lives in | Public? |
+| --- | --- | --- |
+| `TURN_KEY_ID`, `TURN_KEY_API_TOKEN`, `CF_ACCOUNT_ID`, `CF_ANALYTICS_TOKEN` | Worker secrets | No |
+| `ALLOWED_ORIGINS`, rate limits, budgets | `wrangler.toml` and the source | Yes |
+| `RELAY_URL` | GitHub repository variable, baked into the app | Yes, by design |
+
+No Cloudflare credential lives in GitHub: deploys are manual, with `wrangler login`.
+
+## Quotas
+
+The relay runs on the Workers Free plan, where hitting a limit causes errors, never charges: past 100,000 Worker requests
+a day (account-wide) new connections fail until 00:00 UTC, and Durable Object operations fail past their daily free limits.
+A flood can therefore take online pairing down for the rest of the UTC day; games already linked directly, manual pairing
+and offline play are unaffected. Rejected requests still count as requests, so no check inside the Worker prevents this.
+If the account ever moves to Workers Paid, set the Workers and Durable Objects spending limits (Billing → Spend
+Management) first.

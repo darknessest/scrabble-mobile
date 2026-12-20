@@ -80,7 +80,11 @@ the exports listed below.
   player; there are no player ids on the wire.
 - `peer.ts`: `PeerLink { status, send, onMessage, onStatus, close }`.
   - `createRelayLink({ relayUrl, room, role, token, iceServers })`: WebSocket signaling through the relay, trickle ICE, automatic ICE
-    restart and re-join after drops or reloads. Close code 4003 (role taken by another device) is final, not retried.
+    restart and re-join after drops or reloads. Close code 4003 (role taken by another device) is final, not retried. If a host offer
+    has not connected within 10 s, the host escalates: it asks the relay for TURN servers (`turn-request`; answered `turn` or
+    `turn-denied`) and restarts ICE onto them; if that fails too, it switches the link to relay frames (`{t:'game'}` over the relay
+    socket) and tells the client with a `fallback` signal. Frames stay for the life of the link, so messages never race across two
+    paths; a host reload tries direct again. In frames mode the link reports `connected` while both sockets are in the room.
   - `createManualHost({ iceServers })` / `createManualClient(offerCode, { iceServers })`: the offline two-QR exchange, using compact
     codes.
 - `sdpCodec.ts`: compact offer and answer codes (ufrag, pwd, fingerprint, setup role, candidates), about 100–150 characters, rebuilt
@@ -90,17 +94,18 @@ the exports listed below.
   are 6 characters of Crockford base32, shown as `K7Q-XM2`.
 - `qr.ts`: `qrDataUrl(text)` and `scanFrames(video, onCode)`, which uses BarcodeDetector when available and falls back to a
   throttled, downscaled jsQR scan.
-- `relay/`: a Worker plus a Durable Object (SQLite-backed, WebSocket hibernation). `GET /room/:code?role=host|client&token=…`
+- `relay/`: a Worker plus a Durable Object per room (SQLite-backed, WebSocket hibernation). `GET /room/:code?role=host|client&token=…`
   upgrades to WebSocket; a missing or malformed token gets 403. The first socket of a role binds the role to its token until the
   room expires; a socket with another token is closed with 4003. There is one socket per role, and a new socket with the bound
-  token replaces the old one (4000). The relay forwards `{t:'signal'}` envelopes to the other role and sends `{t:'peer', present}`
-  presence notices. Origins are allow-listed, upgrades are rate-limited per IP (429), idle rooms expire through an alarm, and
-  message sizes are capped. Game traffic never passes through the relay.
-- ICE servers default to `stun:stun.cloudflare.com:3478`. With a Cloudflare Realtime TURN key configured, the relay sends each
-  socket `{t:'turn', iceServers}` on join (before presence) and rotates the credentials (4-hour lifetime, re-minted with under an
-  hour left) while both players are connected. Relay links use the latest servers for every new connection and ICE restart, and
-  the host restarts ICE when its current connection runs through TURN. Manual mode also works with no internet at all (host candidates on the
-  LAN).
+  token replaces the old one (4000). The relay forwards `{t:'signal'}` and `{t:'game'}` envelopes to the other role and sends
+  `{t:'peer', present}` presence notices. Origins are allow-listed, upgrades are rate-limited per IPv4 address or IPv6 /64 (429),
+  idle rooms expire through an alarm, and message sizes are capped. `relay/src/turnBroker.ts` is one global Durable Object that
+  alone holds the optional Cloudflare TURN key: it issues 15-minute credentials under fixed budgets, meters egress through the
+  GraphQL Analytics API, and revokes everything and stops issuing past its daily or monthly cap; it issues nothing unless it can
+  measure. See relay/README.md.
+- ICE servers default to `stun:stun.cloudflare.com:3478`. TURN servers come only from the relay, on request; a room that has them
+  re-sends them to a re-joining socket and renews them while both players stay, and the host restarts ICE onto renewed ones when
+  its connection runs through TURN. Manual mode also works with no internet at all (host candidates on the LAN).
 
 ## App and view (src/app, src/ui)
 

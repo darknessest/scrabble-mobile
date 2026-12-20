@@ -31,3 +31,23 @@ public/dicts/
 
 # Local QA screenshots
 qa-*.png
+
+# Secrets and local credentials: never committed
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+.wrangler/
+
+# Beads runtime state (credential key, local database, locks); issues sync through the beads remote
+.beads/.beads-credential-key
+.beads/backup/
+.beads/embeddeddolt/
+.beads/dolt-server*
+.beads/push-state.json
+.beads/*.lock
+.beads.gate.lock
+
+# Local agent tooling state
+.omo/

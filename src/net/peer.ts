@@ -1,6 +1,7 @@
-// WebRTC link to the other device: one reliable, ordered data channel (created by the host) carrying JSON WireMessages.
+// Link to the other device: one reliable, ordered WebRTC data channel (created by the host) carrying JSON WireMessages.
 // Relay links signal through the relay with trickle ICE and recover on their own; manual links exchange two compact codes.
-// A relay may also hand out TURN servers ({t:'turn'}); relay links use them for every connection after that.
+// When a relay link cannot connect directly, the host escalates: first TURN servers from the relay, if it has any, then
+// the relay socket itself carries the game messages for the rest of the link's life (see createRelayLink).
 
 import type { LinkStatus } from '../app/types';
 import type { WireMessage } from './protocol';
@@ -59,9 +60,12 @@ interface LinkCore {
   /** Uses this channel from now on; events of earlier channels are ignored. */
   attach(channel: RTCDataChannel, onChange: () => void): void;
   channelOpen(): boolean;
+  /** Delivers a message that arrived some other way (relay game frames). */
+  receive(data: unknown): void;
 }
 
-function createCore(teardown: () => void, log: (line: string) => void): LinkCore {
+/** `fallbackSend` carries a message while the data channel is not open; it returns false when it cannot either. */
+function createCore(teardown: () => void, log: (line: string) => void, fallbackSend?: (data: string) => boolean): LinkCore {
   const messageHandlers = new Set<(msg: WireMessage) => void>();
   const statusHandlers = new Set<(status: LinkStatus, detail: string | null) => void>();
   let status: LinkStatus = 'idle';
@@ -76,6 +80,12 @@ function createCore(teardown: () => void, log: (line: string) => void): LinkCore
     statusHandlers.forEach((handler) => handler(next, nextDetail));
   }
 
+  function receive(data: unknown) {
+    const msg = parseWire(data);
+    if (msg) messageHandlers.forEach((handler) => handler(msg));
+    else log('dropped a malformed message');
+  }
+
   return {
     link: {
       get status() {
@@ -85,9 +95,11 @@ function createCore(teardown: () => void, log: (line: string) => void): LinkCore
         return detail;
       },
       send(msg) {
-        if (channel?.readyState !== 'open') return false;
-        channel.send(JSON.stringify(msg));
-        return true;
+        if (channel?.readyState === 'open') {
+          channel.send(JSON.stringify(msg));
+          return true;
+        }
+        return fallbackSend?.(JSON.stringify(msg)) ?? false;
       },
       onMessage(handler) {
         messageHandlers.add(handler);
@@ -111,14 +123,12 @@ function createCore(teardown: () => void, log: (line: string) => void): LinkCore
         if (channel === next) onChange();
       };
       next.onmessage = (event) => {
-        if (channel !== next) return;
-        const msg = parseWire(event.data);
-        if (msg) messageHandlers.forEach((handler) => handler(msg));
-        else log('dropped a malformed message');
+        if (channel === next) receive(event.data);
       };
       onChange(); // a channel announced by the other side may already be open
     },
     channelOpen: () => channel?.readyState === 'open',
+    receive,
   };
 }
 
@@ -132,6 +142,10 @@ function parseWire(data: unknown): WireMessage | null {
   }
 }
 
+const ICE_HOST = String.raw`(\[[0-9a-f:.]+\]|[a-z0-9-]+(\.[a-z0-9-]+)*)(:\d{1,5})?`;
+const STUN_URL = new RegExp(`^stuns?:${ICE_HOST}$`, 'i');
+const TURN_URL = new RegExp(`^turns?:${ICE_HOST}(\\?transport=(udp|tcp))?$`, 'i');
+
 /** The relay's iceServers if they have the right shape, else null. */
 function validIceServers(value: unknown): RTCIceServer[] | null {
   if (!Array.isArray(value) || value.length === 0) return null;
@@ -140,10 +154,10 @@ function validIceServers(value: unknown): RTCIceServer[] | null {
     const { urls, username, credential } = entry as Record<string, unknown>;
     const urlList: unknown[] = Array.isArray(urls) ? urls : [urls];
     const hasLogin = typeof username === 'string' && typeof credential === 'string';
-    // TURN URLs need a username and credential; RTCPeerConnection throws on them otherwise.
+    // RTCPeerConnection throws on a URL without a host, and on TURN URLs without a username and credential.
     return (
       urlList.length > 0 &&
-      urlList.every((url) => typeof url === 'string' && (/^stuns?:/.test(url) || (/^turns?:/.test(url) && hasLogin))) &&
+      urlList.every((url) => typeof url === 'string' && (STUN_URL.test(url) || (TURN_URL.test(url) && hasLogin))) &&
       (username === undefined || typeof username === 'string') &&
       (credential === undefined || typeof credential === 'string')
     );
@@ -253,19 +267,29 @@ function iceGathered(pc: RTCPeerConnection): Promise<void> {
 // Relay links. Only the host makes offers. Each host RTCPeerConnection has an id so both sides can tell a renegotiation of
 // the current connection from a brand-new one (after a reload). Whenever the client (re)joins it says which connection it
 // still has and whether it works; the host then does nothing, restarts ICE, or starts a fresh connection.
+//
+// Every host offer starts an attempt with a deadline. An attempt that fails or runs out escalates, one step each time:
+// first ask the relay for TURN servers ({t:'turn-request'}; it may answer {t:'turn-denied'}), then carry the game over the
+// relay socket ({t:'game'} frames) and tell the client with a 'fallback' signal. Frames stay for the life of the link, so
+// messages never race across two paths. A host reload (a fresh link) tries direct again; its offer takes the client off
+// frames as well.
 
 type Signal =
   | { kind: 'hello'; pc: string | null; healthy: boolean }
   | { kind: 'offer'; pc: string; n: number; restart: boolean; sdp: string }
   | { kind: 'answer'; pc: string; n: number; sdp: string }
-  | { kind: 'ice'; pc: string; candidate: RTCIceCandidateInit };
+  | { kind: 'ice'; pc: string; candidate: RTCIceCandidateInit }
+  | { kind: 'fallback' };
 
 interface RelayMessage {
   t?: string;
   present?: boolean;
-  data?: Signal;
+  data?: unknown;
   iceServers?: unknown;
 }
+
+const ATTEMPT_MS = 10_000; // an offer not connected by then escalates
+const TURN_WAIT_MS = 8_000; // for the relay's answer to a TURN request
 
 export function createRelayLink(options: RelayLinkOptions): PeerLink {
   const { role } = options;
@@ -287,11 +311,18 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
   let pc: RTCPeerConnection | null = null;
   let pcId: string | null = null;
   let offerSeq = 0;
-  /** Host: new ICE servers arrived while a connection existed; see restartForTurn. */
-  let turnRestartDue = false;
   let queue = Promise.resolve();
+  /** The game travels as relay frames: no peer connection from here on. */
+  let frames = false;
+  // Host only.
+  let attemptTimer: ReturnType<typeof setTimeout> | undefined;
+  let turnAsked = false;
+  /** Between the TURN request and the relay's answer. */
+  let awaitingTurn = false;
+  /** The connection should move onto newly arrived ICE servers; see restartForTurn. */
+  let turnRestartDue = false;
 
-  const core = createCore(teardown, log);
+  const core = createCore(teardown, log, sendFrame);
   connect(); // throws on a malformed relay URL, before anything needs cleaning up
   const pingTimer = setInterval(keepAlive, PING_MS);
   window.addEventListener('online', reconnectNow);
@@ -300,7 +331,8 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
 
   function refresh() {
     const state = pc?.connectionState;
-    if (core.channelOpen() && state !== 'disconnected' && state !== 'failed') {
+    const direct = core.channelOpen() && state !== 'disconnected' && state !== 'failed';
+    if (direct || (frames && socketOpen && peerPresent)) {
       everConnected = true;
       core.setStatus('connected');
     } else if (fatal) {
@@ -378,7 +410,9 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     } catch {
       return;
     }
-    if (msg?.t === 'peer') {
+    if (msg?.t === 'game') {
+      core.receive(msg.data);
+    } else if (msg?.t === 'peer') {
       peerPresent = msg.present === true;
       log(`opponent ${peerPresent ? 'present' : 'absent'}`);
       if (peerPresent && role === 'client') sendHello();
@@ -386,14 +420,31 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     } else if (msg?.t === 'turn') {
       const servers = validIceServers(msg.iceServers);
       if (servers) useIceServers(servers);
-    } else if (msg?.t === 'signal' && msg.data) {
-      const signal = msg.data;
+      else log('ignored malformed ICE servers from the relay');
+    } else if (msg?.t === 'turn-denied' && role === 'host') {
+      log('the relay has no TURN for this link');
+      awaitingTurn = false;
+      endAttempt();
+      run(escalate);
+    } else if (msg?.t === 'signal' && msg.data && typeof msg.data === 'object') {
+      const signal = msg.data as Signal;
       run(() => (role === 'host' ? hostSignal(signal) : clientSignal(signal)));
     }
   }
 
+  function sendRelay(msg: object) {
+    if (socketOpen) socket!.send(JSON.stringify(msg));
+  }
+
   function sendSignal(data: Signal) {
-    if (socketOpen) socket!.send(JSON.stringify({ t: 'signal', data }));
+    sendRelay({ t: 'signal', data });
+  }
+
+  /** The link's send path while the data channel is not open. */
+  function sendFrame(data: string): boolean {
+    if (!frames || !socketOpen || !peerPresent) return false;
+    socket!.send(JSON.stringify({ t: 'game', data }));
+    return true;
   }
 
   /** Signaling steps run one at a time, so a candidate is never applied before its description. */
@@ -408,7 +459,14 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
   function newPc(id: string): RTCPeerConnection {
     closePc();
     turnRestartDue = false; // gathers with the newest servers
-    const next = new RTCPeerConnection({ iceServers });
+    let next: RTCPeerConnection;
+    try {
+      next = new RTCPeerConnection({ iceServers });
+    } catch (err) {
+      log(`unusable ICE servers, back to the defaults: ${String(err)}`);
+      iceServers = DEFAULT_ICE_SERVERS;
+      next = new RTCPeerConnection({ iceServers });
+    }
     pc = next;
     pcId = id;
     next.onicecandidate = (event) => {
@@ -418,37 +476,22 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
       if (pc !== next) return;
       log(`connection ${next.connectionState}`);
       clearTimeout(iceTimer);
-      if (next.connectionState === 'disconnected') iceTimer = setTimeout(recover, ICE_GRACE_MS);
-      else if (next.connectionState === 'failed') recover();
+      if (next.connectionState === 'connected') {
+        endAttempt();
+      } else if (next.connectionState === 'disconnected') {
+        iceTimer = setTimeout(recover, ICE_GRACE_MS);
+      } else if (next.connectionState === 'failed') {
+        // A host attempt that fails escalates; a connection that worked and then failed first tries an ICE restart.
+        if (role === 'host' && attemptTimer !== undefined) {
+          endAttempt();
+          run(escalate);
+        } else {
+          recover();
+        }
+      }
       refresh();
     };
     return next;
-  }
-
-  /** New servers apply to the next connection and the next ICE restart. The relay rotates them before they expire, and an
-   * expired credential ends a relayed path, so the host moves a relayed connection onto them right away. */
-  function useIceServers(servers: RTCIceServer[]) {
-    if (JSON.stringify(servers) === JSON.stringify(iceServers)) return; // the same credentials again after a re-join
-    try {
-      pc?.setConfiguration({ ...pc.getConfiguration(), iceServers: servers });
-    } catch (err) {
-      log(`could not apply ICE servers: ${String(err)}`); // keep the last working ones
-      return;
-    }
-    iceServers = servers;
-    log(`got ${servers.length} ICE server entries from the relay`);
-    if (role === 'host' && pc) {
-      turnRestartDue = true;
-      run(restartForTurn);
-    }
-  }
-
-  /** Host: once signaling is idle and the opponent reachable, restarts ICE if the connection still runs on older TURN credentials. */
-  async function restartForTurn() {
-    const target = pc;
-    if (!turnRestartDue || !target || target.signalingState !== 'stable' || !core.channelOpen() || !socketOpen || !peerPresent) return;
-    turnRestartDue = false;
-    if ((await relayed(target)) && pc === target) await sendOffer(true);
   }
 
   function closePc() {
@@ -460,7 +503,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
 
   function recover() {
     // Without the relay or the opponent there is nobody to negotiate with; the client's hello after its re-join triggers it.
-    if (!socketOpen || !peerPresent) return;
+    if (frames || !socketOpen || !peerPresent) return;
     if (role === 'host') run(() => renegotiate(pcId, false));
     else sendHello();
   }
@@ -473,11 +516,83 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     }
   }
 
+  /** New servers apply to the next connection and the next ICE restart. */
+  function useIceServers(servers: RTCIceServer[]) {
+    if (JSON.stringify(servers) === JSON.stringify(iceServers)) return; // the same credentials again after a re-join
+    try {
+      pc?.setConfiguration({ ...pc.getConfiguration(), iceServers: servers });
+    } catch (err) {
+      log(`could not apply ICE servers: ${String(err)}`); // keep the last working ones
+      return;
+    }
+    iceServers = servers;
+    log(`got ${servers.length} ICE server entries from the relay`);
+    if (role !== 'host' || !pc || frames) return;
+    // The answer to our request: retry the link through TURN now. Renewed credentials: move a connection that is up and
+    // relayed onto them. Otherwise an attempt is still running, and its restart or escalation will use them anyway.
+    const up = core.channelOpen() && pc.connectionState === 'connected';
+    if (awaitingTurn || up) {
+      awaitingTurn = false;
+      turnRestartDue = true;
+      run(restartForTurn);
+    }
+  }
+
   // --- host side
+
+  function startAttempt(ms: number) {
+    clearTimeout(attemptTimer);
+    attemptTimer = setTimeout(() => {
+      attemptTimer = undefined;
+      run(escalate);
+    }, ms);
+  }
+
+  function endAttempt() {
+    clearTimeout(attemptTimer);
+    attemptTimer = undefined;
+  }
+
+  /** The current attempt failed or ran out: ask for TURN once, after that switch to relay frames. */
+  async function escalate() {
+    if (frames || !socketOpen || !peerPresent) return;
+    if (core.channelOpen() && pc?.connectionState === 'connected') return;
+    if (!turnAsked) {
+      turnAsked = true;
+      awaitingTurn = true;
+      log('no direct link; asking the relay for TURN');
+      sendRelay({ t: 'turn-request' });
+      startAttempt(TURN_WAIT_MS);
+      return;
+    }
+    endAttempt();
+    awaitingTurn = false;
+    frames = true;
+    closePc();
+    log('carrying the game over the relay');
+    sendSignal({ kind: 'fallback' });
+    refresh();
+  }
+
+  /**
+   * Restarts ICE onto newly arrived servers once signaling is idle and the opponent reachable: always when the connection
+   * is not up (the TURN step of an escalation), and when it is up only if it runs through TURN, whose credential the relay
+   * is replacing before it expires (Cloudflare ends relayed sessions on expired credentials).
+   */
+  async function restartForTurn() {
+    const target = pc;
+    if (!turnRestartDue || !target || target.signalingState !== 'stable' || !socketOpen || !peerPresent) return;
+    const up = core.channelOpen() && target.connectionState === 'connected';
+    if (up && !(await relayed(target))) {
+      turnRestartDue = false;
+      return;
+    }
+    if (pc === target && turnRestartDue) await sendOffer(true);
+  }
 
   async function hostSignal(signal: Signal) {
     if (signal.kind === 'hello') return renegotiate(signal.pc, signal.healthy);
-    if (!pc || signal.pc !== pcId) return;
+    if (!pc || !('pc' in signal) || signal.pc !== pcId) return;
     if (signal.kind === 'answer' && signal.n === offerSeq && pc.signalingState === 'have-local-offer') {
       await pc.setRemoteDescription({ type: 'answer', sdp: signal.sdp });
       await restartForTurn();
@@ -487,8 +602,10 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
   }
 
   async function renegotiate(peerPc: string | null, peerHealthy: boolean) {
+    if (frames) return sendSignal({ kind: 'fallback' });
     if (pc && peerPc === pcId && pc.connectionState !== 'closed' && core.channelOpen()) {
-      if (peerHealthy && pc.connectionState === 'connected') return restartForTurn();
+      // An offer still waiting for its answer may have been lost with the client's socket: offer again.
+      if (peerHealthy && pc.connectionState === 'connected' && pc.signalingState === 'stable') return restartForTurn();
       return sendOffer(true);
     }
     const next = newPc(Math.random().toString(36).slice(2, 10));
@@ -506,6 +623,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     await target.setLocalDescription(offer);
     log(restart ? 'restarting ICE' : 'offering a new connection');
     sendSignal({ kind: 'offer', pc: id, n, restart, sdp: offer.sdp! });
+    startAttempt(ATTEMPT_MS);
   }
 
   // --- client side
@@ -515,14 +633,23 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
   }
 
   async function clientSignal(signal: Signal) {
-    if (signal.kind === 'offer') {
+    if (signal.kind === 'fallback') {
+      if (frames) return;
+      frames = true;
+      closePc();
+      log('carrying the game over the relay');
+      refresh();
+    } else if (signal.kind === 'offer') {
       if (signal.pc !== pcId) {
         // An ICE restart of a connection this page never had (it was reloaded): ask for a fresh one instead.
         if (signal.restart) return sendHello();
+        // A fresh offer: the host (reloaded) tries a direct link again.
+        frames = false;
         const next = newPc(signal.pc);
         next.ondatachannel = (event) => {
           if (pc === next) core.attach(event.channel, refresh);
         };
+        refresh();
       }
       const target = pc!;
       await target.setRemoteDescription({ type: 'offer', sdp: signal.sdp });
@@ -538,6 +665,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     closed = true;
     clearInterval(pingTimer);
     clearTimeout(retryTimer);
+    endAttempt();
     window.removeEventListener('online', reconnectNow);
     if (socket) {
       socket.onopen = socket.onmessage = socket.onclose = null;
