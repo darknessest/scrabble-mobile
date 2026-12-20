@@ -9,8 +9,7 @@
       "DOM.Iterable"
     ],
     "types": [
-      "vite/client",
-      "vitest/globals"
+      "vite/client"
     ],
     "skipLibCheck": true,
     /* Bundler mode */

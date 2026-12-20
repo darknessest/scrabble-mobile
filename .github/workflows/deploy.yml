@@ -20,16 +20,22 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
 
       - name: Install
         run: npm ci
 
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm test
+
       - name: Build
         env:
           VITE_BASE_PATH: /${{ github.event.repository.name }}/
-          GITHUB_REPOSITORY: ${{ github.repository }}
+          VITE_RELAY_URL: ${{ vars.RELAY_URL }}
         run: npm run build
 
       - name: Upload artifact

@@ -1,198 +1,69 @@
-# Dictionary System
+# Dictionaries
 
-This document explains how the dictionary system works, including download, compression, and deployment.
+Three word lists, picked per game: `en` (SOWPODS), `ru` (OpenRussian, every inflected form) and `ru-strict`
+(OpenRussian lemmas, plus every nominative plural of nouns). Each game uses exactly one of them; `ru` never falls back to
+`ru-strict` or the other way round.
 
-## Overview
+| Key         | Source                                     | Words   | JSON     | `.json.gz` |
+| ----------- | ------------------------------------------ | ------- | -------- | ---------- |
+| `en`        | SOWPODS (public domain)                    | 267,752 | 5.65 MB  | 0.75 MB    |
+| `ru`        | OpenRussian (CC BY-SA), lemmas + all forms | 541,664 | 14.02 MB | 1.92 MB    |
+| `ru-strict` | OpenRussian, lemmas + noun plurals         | 77,086  | 3.14 MB  | 0.39 MB    |
 
-The Scrabble game uses structured dictionaries with part-of-speech information, plural forms, and other metadata. Dictionaries are:
+Sizes are from `scripts/parse-dicts.js` run on the December 2025 raw data. Word counts are after the app's filtering
+(below). The files published on `assets` before this parser change hold 405,691 (`ru`) and 77,847 (`ru-strict`)
+words; the next workflow run on `main` replaces them.
 
-1. **Downloaded** from public sources (SOWPODS for English, OpenRussian for Russian)
-2. **Processed** into structured JSON format
-3. **Compressed** using gzip
-4. **Deployed** to a separate `assets` branch on GitHub
-5. **Fetched** by the application with automatic decompression
-
-## Architecture
-
-### Dictionary Sources
-
-- **English**: SOWPODS word list (public domain, ~267k words)
-  - Already curated for Scrabble, but additional filtering removes proper nouns and abbreviations
-- **Russian**: OpenRussian dictionary (CC BY-SA, ~58k words)
-  - **Important:** There is no official public Russian Scrabble dictionary available. OpenRussian is a general dictionary that requires filtering.
-  - Two versions are generated:
-    - **`ru.json`**: Full version with all inflected forms (cases, conjugations, declensions)
-    - **`ru-strict.json`**: Strict version with nouns in nominative singular+plural only, other POS in base forms only
-  - Both versions filter out proper nouns, abbreviations, and other disallowed words
-  - See `scripts/RUSSIAN_SCRABBLE_RESEARCH.md` for detailed research on Russian Scrabble rules
-
-### Storage
-
-- **Raw data**: `scripts/data/raw/` (gitignored, not committed)
-- **Processed dictionaries**: Generated locally, then pushed to `assets` branch
-- **Compressed files**: `.json.gz` files served from GitHub raw content CDN
-
-### Deployment Flow
+## Pipeline
 
 ```
-Local Scripts → Process → Compress → Push to assets branch → CDN → Client
+scripts/download-dicts.js  ->  scripts/data/raw/ (sowpods.txt, ru-*.csv; gitignored)
+scripts/parse-dicts.js     ->  public/dicts/{en,ru,ru-strict}.json (gitignored)
+.github/workflows/dictionaries.yml: gzip -9, push to the `assets` branch
 ```
 
-## Usage
+The workflow runs weekly, on manual dispatch, and on pushes to `main` that touch the scripts. It never runs from a
+feature branch push, because it publishes to the shared `assets` branch.
 
-### For Developers
+- **English**: every SOWPODS word of 2–15 letters. SOWPODS is a Scrabble list, so nothing else is filtered.
+- **Russian**: the OpenRussian CSVs are read by header name. Cells with alternatives (`то'й, то'ю`) are split, stress
+  marks are removed, and hyphenated or multi-word entries are skipped. Lemmas that are place names, countries or
+  abbreviations (`RU_EXCLUDED`) are dropped. Personal names are not excluded, because most are also ordinary words
+  (ЛЮБОВЬ, НАДЕЖДА, РОМАН). Full forms come from `sg_*`/`pl_*` (nouns), `imperative_*`/`past_*`/`presfut_*` (verbs),
+  and `decl_*`/`short_*`/`comparative`/`superlative` (adjectives). Every word is checked for length on its own, so a lemma
+  longer than 15 letters still contributes the forms that fit (АБСОЛЮТИЗИРУЕТ of АБСОЛЮТИЗИРОВАТЬ); such an entry uses its
+  first playable form as `word`. Strict keeps every alternative nominative plural (СЕКТОРА and СЕКТОРЫ).
 
-#### Manual Dictionary Update
+The output is a JSON array of `{ word, pos?, plural?, forms? }` entries, the format earlier app versions also read.
 
-1. **Download dictionaries**:
-   ```bash
-   npm run dicts:download
-   ```
+## In the app (`src/dict/dictionary.ts`)
 
-2. **Parse and process**:
-   ```bash
-   npm run dicts:parse
-   ```
+- Source: `${VITE_DICT_BASE}/{key}.json.gz`. By default this is
+  `https://raw.githubusercontent.com/${VITE_GITHUB_REPO || 'darknessest/scrabble-mobile'}/assets/dicts`. The Pages
+  build sets `VITE_GITHUB_REPO` from `GITHUB_REPOSITORY`. `npm run dev` downloads the three files into `.dev-assets/dicts`
+  once and serves them at `/dev-dicts`.
+- Download: streamed through `DecompressionStream('gzip')`, with progress reported in compressed bytes. Word, plural,
+  base and forms are flattened to uppercase, and only words of 2–15 letters from the alphabet are kept (EN `A–Z`; RU the
+  33 letters `А–Я` plus `Ё`, with Ё distinct from Е).
+- Storage: IndexedDB `scrabble-pwa`, store `dicts`. `{key}` holds one newline-joined string and `{key}:meta` holds
+  `{ format: 2, words, savedAt }`. The metadata is written last and is the only thing `dictStatus()` reads. A different
+  `format` counts as missing, so a format change forces a fresh download. A failed or partial download is never stored,
+  and there are no fallback word lists.
+- Upgrade from the previous app (IndexedDB version 3): its downloaded dictionaries (`en`, `ru`, `ru-strict` entry
+  arrays) are parked as `legacy:{key}` and converted to this format on first read, so a first run offline keeps them.
+  Its plain-text fallback lists are dropped. If carrying them breaks the upgrade, the database opens without them.
+- Memory: one `Set` per language at most. Concurrent `ensureDict` calls share one load. The endgame worker reads the
+  same IndexedDB entry through `loadWordArray`.
 
-3. **Compress** (optional, done automatically in CI):
-   ```bash
-   cd public/dicts
-   gzip -k -9 en.json ru.json ru-strict.json
-   ```
+Load time from the stored form, measured in Node on an Apple Silicon Mac with the currently published files (median of
+9 runs):
 
-4. **Trigger CI workflow**:
-   - Go to GitHub Actions
-   - Run "Generate Dictionaries" workflow manually
-   - Or wait for scheduled run (weekly on Mondays)
+| Key         | Old: `JSON.parse` + Set | New: `split('\n')` + Set |
+| ----------- | ----------------------- | ------------------------ |
+| `en`        | 78 ms                   | 42 ms                    |
+| `ru`        | 200 ms                  | 91 ms                    |
+| `ru-strict` | 30 ms                   | 16 ms                    |
 
-#### Dev Server Convenience
+## Licences
 
-- `npm run dev` now bootstraps real dictionaries automatically for local use by downloading compressed assets into `.dev-assets/` and serving them at `/dev-dicts`.
-- Tiny mock dictionaries (English, Russian, and RU strict) are also generated and served at `/dev-dicts-mock` for fast testing. Enable them by setting `VITE_USE_DICT_MOCKS=true` when starting the dev server.
-
-#### Automatic Updates
-
-The GitHub Actions workflow (`.github/workflows/dictionaries.yml`) automatically:
-- Runs on schedule (weekly)
-- Runs when dictionary scripts are updated
-- Can be triggered manually
-
-### For Users
-
-Dictionaries are automatically downloaded when:
-- User clicks "Download EN pack" or "Download RU pack"
-- Application detects dictionary is missing
-
-The application will:
-1. Try compressed format first (smallest download)
-2. Fall back to uncompressed if compression fails
-3. Fall back to legacy text format if JSON unavailable
-4. Cache in IndexedDB for offline use
-
-## Configuration
-
-### Repository URL
-
-Update the repository path in `src/dictionary/dictionaryService.ts`:
-
-```typescript
-const GITHUB_REPO = import.meta.env.VITE_GITHUB_REPO || 'your-username/your-repo';
-```
-
-Or set via environment variable during build:
-
-```bash
-VITE_GITHUB_REPO=your-username/your-repo npm run build
-```
-
-### Dictionary URLs
-
-Dictionaries are served from:
-- **English**: 
-  - Compressed: `https://raw.githubusercontent.com/{REPO}/assets/dicts/en.json.gz`
-  - Uncompressed: `https://raw.githubusercontent.com/{REPO}/assets/dicts/en.json`
-- **Russian (Full)**:
-  - Compressed: `https://raw.githubusercontent.com/{REPO}/assets/dicts/ru.json.gz`
-  - Uncompressed: `https://raw.githubusercontent.com/{REPO}/assets/dicts/ru.json`
-- **Russian (Strict)**:
-  - Compressed: `https://raw.githubusercontent.com/{REPO}/assets/dicts/ru-strict.json.gz`
-  - Uncompressed: `https://raw.githubusercontent.com/{REPO}/assets/dicts/ru-strict.json`
-
-## Compression
-
-### Why Compress?
-
-- **English dictionary**: ~7.2 MB → ~1.5 MB (gzip)
-- **Russian dictionary (full)**: ~15 MB → ~3 MB (gzip)
-- **Russian dictionary (strict)**: ~8 MB → ~2 MB (gzip, estimated - smaller due to fewer word forms)
-- **Total savings**: ~75% reduction in download size
-
-### Decompression
-
-The application uses the browser's native `DecompressionStream` API (available in modern browsers) to decompress gzip files on-the-fly.
-
-## Dictionary Format
-
-```typescript
-interface DictionaryEntry {
-  word: string;           // Uppercase word
-  pos?: string[];         // Parts of speech: ["noun"], ["verb"], etc.
-  plural?: string;        // Plural form
-  base?: string;          // Base/infinitive form
-  forms?: string[];       // Other valid forms (cases, conjugations)
-}
-```
-
-Example:
-```json
-{
-  "word": "CAT",
-  "pos": ["noun"],
-  "plural": "CATS"
-}
-```
-
-## Scrabble Word Rules
-
-The dictionaries are filtered according to official Scrabble rules:
-
-**Allowed:**
-- Standard dictionary words (2-15 letters)
-- Inflected forms (plurals, verb conjugations, case declensions)
-- Foreign words adopted into the language
-- Abbreviations that have become standard words (e.g., "laser", "scuba")
-
-**Filtered Out:**
-- Proper nouns (names, places, countries, cities)
-- Abbreviations and acronyms (unless they've become standard words)
-- Words with invalid length or characters
-
-See `scripts/README.md` for detailed filtering rules and implementation.
-
-## Troubleshooting
-
-### Dictionaries not downloading
-
-1. Check network connection
-2. Verify GitHub repository URL is correct
-3. Ensure `assets` branch exists and contains dictionaries
-4. Check browser console for errors
-
-### Decompression fails
-
-- Ensure browser supports `DecompressionStream` API (Chrome 80+, Firefox 113+, Safari 16.4+)
-- Falls back to uncompressed format automatically
-
-### Workflow fails
-
-1. Check GitHub Actions logs
-2. Verify repository permissions (needs `contents: write`)
-3. Ensure `assets` branch can be created/pushed to
-
-## License Attribution
-
-When using dictionaries, include appropriate attributions:
-
-- **SOWPODS**: Public domain
-- **OpenRussian**: Creative Commons Attribution-ShareAlike (CC BY-SA)
-- **Wiktionary** (if used): Creative Commons Attribution-ShareAlike 3.0 (CC BY-SA 3.0)
+SOWPODS: public domain. OpenRussian: CC BY-SA. Credit both wherever the dictionaries are redistributed.

@@ -1,0 +1,42 @@
+import type { AppDeps } from './deps';
+import type { AppState } from './types';
+
+type Prefs = AppState['prefs'];
+
+const KEY = 'scrabble.prefs';
+const NAME_MAX = 20;
+
+export function sanitizePrefs(raw: unknown): Prefs {
+  const p = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const t = (p.timer && typeof p.timer === 'object' ? p.timer : {}) as Record<string, unknown>;
+  return {
+    name: typeof p.name === 'string' ? p.name.slice(0, NAME_MAX) : '',
+    language: p.language === 'ru' ? 'ru' : 'en',
+    ruVariant: p.ruVariant === 'strict' ? 'strict' : 'full',
+    minWordLength: clampInt(p.minWordLength, 2, 15, 2),
+    timer: {
+      enabled: typeof t.enabled === 'boolean' ? t.enabled : true,
+      seconds: clampInt(t.seconds, 60, 600, 300),
+    },
+  };
+}
+
+export function loadPrefs(store: AppDeps['prefs']): Prefs {
+  try {
+    return sanitizePrefs(JSON.parse(store.getItem(KEY) ?? 'null'));
+  } catch {
+    return sanitizePrefs(null);
+  }
+}
+
+export function savePrefs(store: AppDeps['prefs'], prefs: Prefs): void {
+  try {
+    store.setItem(KEY, JSON.stringify(prefs));
+  } catch {
+    // Storage blocked or full: the prefs still apply for this visit.
+  }
+}
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : fallback;
+}

@@ -1,0 +1,63 @@
+// Everything the app layer needs from the outside world. main.ts wires the real modules; probes pass fakes.
+
+import type { GameState, RuVariant, WordList } from '../core/types';
+import type { WireMessage } from '../net/protocol';
+import type { Snapshot } from '../storage/persist';
+import type { DictKey, LinkStatus } from './types';
+
+/** The part of net/peer's PeerLink the app uses. */
+export interface Link {
+  readonly status: LinkStatus;
+  send(msg: WireMessage): void;
+  onMessage(fn: (msg: WireMessage) => void): void;
+  onStatus(fn: (status: LinkStatus, detail: string | null) => void): void;
+  close(): void;
+}
+
+export type Dictionary = WordList & { size: number };
+
+export interface AppDeps {
+  version: string;
+  dict: {
+    status(): Promise<Record<DictKey, { ready: boolean; words?: number }>>;
+    /** onProgress receives the download fraction, 0..1. */
+    ensure(key: DictKey, onProgress: (progress: number) => void): Promise<Dictionary>;
+  };
+  storage: {
+    save(snapshot: Snapshot): Promise<void>;
+    load(): Promise<Snapshot | null>;
+    clear(): Promise<void>;
+  };
+  /** `log` receives the link's diagnostic lines. */
+  net: {
+    /** null when no relay is configured (VITE_RELAY_URL unset). */
+    relay: ((room: string, role: 'host' | 'client', log: (line: string) => void) => Link) | null;
+    manualHost(log: (line: string) => void): Promise<Link & { offerCode: string; acceptAnswer(code: string): Promise<void> }>;
+    manualClient(offerCode: string, log: (line: string) => void): Promise<Link & { answerCode: string }>;
+    newRoomCode(): string;
+    /** Accepts a typed room code or a join URL. */
+    normalizeRoomCode(input: string): string | null;
+    joinUrl(room: string): string;
+    roomFromLocation(): string | null;
+  };
+  checkStuck(state: GameState, ruVariant: RuVariant): Promise<'stuck' | 'moves' | 'unavailable'>;
+  sw: { register(onUpdateReady: () => void): void; applyUpdate(): void };
+  clock: {
+    now(): number;
+    setTimeout(fn: () => void, ms: number): number;
+    clearTimeout(id: number): void;
+    /** Runs fn before the next paint (requestAnimationFrame). */
+    frame(fn: () => void): void;
+  };
+  random(): number;
+  prefs: { getItem(key: string): string | null; setItem(key: string, value: string): void };
+  env: {
+    online(): boolean;
+    onOnlineChange(fn: (online: boolean) => void): void;
+    /** pagehide, or visibilitychange to hidden. */
+    onHide(fn: () => void): void;
+    copy(text: string): Promise<void>;
+    /** Mirrors the client's relay room into the address bar, so a reload re-joins it; null clears it. */
+    showRoom(room: string | null): void;
+  };
+}

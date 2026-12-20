@@ -1,0 +1,52 @@
+// Game protocol over the RTCDataChannel (reliable + ordered). JSON messages.
+// The host is authoritative. The client only sends intents and drafts; the host never trusts
+// any player id from the wire: every client message is attributed to the session's remote player.
+
+import type { Action, DraftTile, GameView, Language, MoveError, PlayerId, RuVariant } from '../core/types';
+
+export const PROTOCOL_VERSION = 2;
+
+export interface SessionSettings {
+  language: Language;
+  ruVariant: RuVariant;
+  minWordLength: number; // >= 2
+  timer: { enabled: boolean; seconds: number }; // seconds clamped to 60..600
+}
+
+/** Host-owned session info, mirrored to the client. */
+export interface SessionInfo {
+  id: string; // equals GameState.sessionId of the current game; changes on rematch
+  settings: SessionSettings;
+  names: Record<PlayerId, string>;
+  /** Two-player only: pre-game ready flags. Solo sessions start immediately. */
+  ready: Record<PlayerId, boolean>;
+  started: boolean; // true once the ready countdown finished (always true in solo)
+  rematch: Record<PlayerId, boolean>;
+  /** Monotonic revision, incremented by the host on every change it broadcasts. */
+  rev: number;
+  /** Set when the host auto-passed someone on timeout; the app shows a one-off toast per (player, moveNumber). */
+  lastTimeout: { player: PlayerId; moveNumber: number } | null;
+}
+
+/** Durations are relative to the moment the message was sent, so device clock skew does not matter. */
+export interface ClockInfo {
+  turnMsLeft: number | null; // null when the timer is off, paused or the game is over
+  startMsLeft: number | null; // countdown to game start after both players are ready
+}
+
+export type HostMessage =
+  | { t: 'state'; v: typeof PROTOCOL_VERSION; session: SessionInfo; view: GameView; clock: ClockInfo }
+  | { t: 'reject'; error: MoveError; word?: string; moveNumber: number }
+  | { t: 'draft'; tiles: DraftTile[]; moveNumber: number };
+
+export type ClientIntent =
+  | { type: 'action'; moveNumber: number; action: Exclude<Action, { type: 'timeout' }> }
+  | { type: 'ready' }
+  | { type: 'rematch' };
+
+export type ClientMessage =
+  | { t: 'hello'; v: typeof PROTOCOL_VERSION; name: string; sessionId: string | null }
+  | { t: 'intent'; intent: ClientIntent }
+  | { t: 'draft'; tiles: DraftTile[]; moveNumber: number };
+
+export type WireMessage = HostMessage | ClientMessage;
