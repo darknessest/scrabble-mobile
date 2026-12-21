@@ -108,6 +108,8 @@ within 15 minutes). Deleting the TURN key in the dashboard is not an immediate c
 ### Setup
 
 1. Cloudflare dashboard → Realtime → TURN Server → Create. Use the key only for this relay. Note its key ID and API token.
+   On an account that has never used Realtime, this page first asks you to subscribe to the usage-based Realtime plan
+   ($0 up front, a payment method on file, overage billed past the free 1,000 GB). The key can be created only after that.
 2. Cloudflare dashboard → My Profile → API Tokens → Create a custom token with one permission, Account → Account
    Analytics → Read, for this account only. No IP filter: Workers send from varying addresses.
 3. Store the four secrets and deploy:
