@@ -9,16 +9,12 @@ import { decodeSdp, encodeSdp } from './sdpCodec';
 
 const DEFAULT_ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.cloudflare.com:3478' }];
 
-// Hidden test setting: opening the app with `?ice=relay` makes this device's relay links use relayed (TURN) paths only,
-// so the TURN escalation can be tried on devices that would otherwise connect directly. It sticks until `?ice=all`.
-// Read once at load, before a join link rewrites the URL.
-const ICE_POLICY_KEY = 'scrabble.icePolicy';
+// Hidden test setting: a page opened with `?ice=relay` makes its relay links use relayed (TURN) paths only, so the TURN
+// escalation can be tried on devices that would otherwise connect directly. It lasts for that page load only and is never
+// stored, so a crafted link cannot leave a device on TURN for later games. Read at load, before a join link rewrites the URL.
 const RELAY_ONLY = (() => {
   try {
-    const wanted = new URLSearchParams(location.search).get('ice');
-    if (wanted === 'relay') localStorage.setItem(ICE_POLICY_KEY, 'relay');
-    else if (wanted === 'all') localStorage.removeItem(ICE_POLICY_KEY);
-    return localStorage.getItem(ICE_POLICY_KEY) === 'relay';
+    return new URLSearchParams(location.search).get('ice') === 'relay';
   } catch {
     return false;
   }
