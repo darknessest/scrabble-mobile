@@ -31,11 +31,12 @@ const PATHS = {
   hour: '<path d="M6.5 3.5h11M6.5 20.5h11M7.5 3.5c0 4 4.5 5 4.5 8.5S7.5 16.5 7.5 20.5M16.5 3.5c0 4-4.5 5-4.5 8.5s4.5 4.5 4.5 8.5"/>',
   alert: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5M12 16.3v.2"/>',
   door: '<path d="M13.5 3.5h-7v17h7M10 12h10.5m-3.5-3.5 3.5 3.5-3.5 3.5"/>',
-  sliders: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
   unlink: '<path d="M9.5 6.5 11 5a4.2 4.2 0 0 1 6 6l-1.5 1.5M14.5 17.5 13 19a4.2 4.2 0 0 1-6-6l1.5-1.5M4 4l16 16"/>',
   arrow: '<path d="M4.5 12h15m-5.5-5.5 5.5 5.5-5.5 5.5"/>',
   list: '<path d="M9 6.5h11M9 12h11M9 17.5h11M4.5 6.5h.5M4.5 12h.5M4.5 17.5h.5"/>',
-  download: '<path d="M12 3.5v11m-4.5-4.5 4.5 4.5 4.5-4.5M5 19.5h14"/>'
+  download: '<path d="M12 3.5v11m-4.5-4.5 4.5 4.5 4.5-4.5M5 19.5h14"/>',
+  speaker: '<path d="M4 9.5h3.5l5-4v13l-5-4H4z"/><path d="M16 9.2a4 4 0 0 1 0 5.6M18.6 6.6a7.6 7.6 0 0 1 0 10.8"/>',
+  vibrate: '<rect x="8" y="3.5" width="8" height="17" rx="2"/><path d="M4.8 8.5v7M19.2 8.5v7M2 10.5v3M22 10.5v3"/>'
 } as const;
 
 export type IconName = keyof typeof PATHS;

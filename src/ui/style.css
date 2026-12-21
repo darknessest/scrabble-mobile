@@ -19,9 +19,16 @@
   --st: env(safe-area-inset-top, 0px); --sr: env(safe-area-inset-right, 0px);
   --sb: env(safe-area-inset-bottom, 0px); --sl: env(safe-area-inset-left, 0px);
   --vh: 100vh;
+  /* Motion tokens (mirrored by T, EASE_OUT, EASE_IN and SPRING in src/ui/motion.ts). --spring falls back to the ease-out curve. */
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --spring: var(--ease-out);
 }
 @supports (height: 100dvh) {
   :root { --vh: 100dvh; }
+}
+@supports (animation-timing-function: linear(0, 1)) {
+  :root { --spring: linear(0, 0.22 6%, 0.6 15%, 0.9 25%, 1.04 35%, 1.06 43%, 1.03 55%, 1.005 70%, 0.998 84%, 1); }
 }
 
 * { box-sizing: border-box; }
@@ -153,8 +160,10 @@ svg { display: block; }
 .c.full .g { visibility: hidden; }
 @container (max-width: 330px) {
   .c .g:not(.star) { display: none; }
+  .c[data-drop] .g:not(.star) { display: block; }
 }
-.c[data-drop] { box-shadow: inset 0 0 0 max(2px, 0.4cqw) var(--ok); background: #d6ecd9; }
+/* Drop target: the square keeps its premium colour (and shows its label even on small boards) inside a gold ring. */
+.c[data-drop] { box-shadow: inset 0 0 0 max(2px, 0.45cqw) var(--gold); }
 .tile {
   position: absolute; inset: 0; z-index: 1; border-radius: max(2px, 0.55cqw); display: grid; place-items: center;
   background: linear-gradient(var(--tile), var(--tile-2)); color: var(--tile-ink); font-weight: 800; font-size: 4.3cqw; line-height: 1;
@@ -175,14 +184,13 @@ svg { display: block; }
 .tile.ghost i { display: none; }
 @keyframes breathe { 50% { opacity: 0.55; } }
 .tile.q { z-index: 2; box-shadow: 0 0 0 max(2px, 0.38cqw) var(--gold), 0 0.5cqw 0.9cqw rgba(0, 0, 0, 0.35); animation: pulse 1.2s ease-in-out infinite; }
-.tile[data-lift] { opacity: 0.3; }
+.tile[data-lift], .tile[data-land] { opacity: 0.3; }
 .badge {
   position: absolute; z-index: 4; left: 72%; top: 62%; padding: 0.35cqw 1cqw; border-radius: 99px; background: var(--ok); color: #fff;
   font-size: max(10px, 2.5cqw); font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
-  pointer-events: none; animation: pop 0.25s ease-out;
+  pointer-events: none;
 }
 .bad .badge { background: var(--bad); }
-@keyframes pop { from { transform: scale(0.6); opacity: 0; } }
 
 /* ---- toasts: float over the top of the board, never shift layout ---- */
 .toasts { position: absolute; z-index: 6; top: 3%; left: 50%; transform: translateX(-50%); width: max-content; max-width: 92%; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
@@ -203,7 +211,7 @@ svg { display: block; }
   content: ''; position: absolute; z-index: 0; left: 0; right: 0; bottom: 0; height: 22px; border-radius: 7px;
   background: linear-gradient(var(--wood), var(--wood-2)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 4px 10px rgba(0, 0, 0, 0.3);
 }
-.rack[data-drop]::after { box-shadow: 0 0 0 2px var(--ok), 0 4px 10px rgba(0, 0, 0, 0.3); }
+.rack[data-drop]::after { box-shadow: 0 0 0 2px var(--gold), 0 4px 10px rgba(0, 0, 0, 0.3); }
 .rt, .fly {
   position: relative; z-index: 1; width: var(--t); height: var(--t); flex: none; border-radius: 7px; display: grid; place-items: center;
   background: linear-gradient(var(--tile), var(--tile-2)); color: var(--tile-ink); font-weight: 800; font-size: calc(var(--t) * 0.5); line-height: 1;
@@ -218,8 +226,9 @@ svg { display: block; }
   content: ''; position: absolute; top: -7px; right: -7px; width: 18px; height: 18px; border-radius: 50%;
   background: var(--gold) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232A1A0A' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/12px no-repeat;
 }
-.rt[data-lift] { opacity: 0.3; }
-.fly { position: fixed; z-index: 50; left: 0; top: 0; pointer-events: none; transition: none; box-shadow: 0 0 0 3px var(--gold), inset 0 -3px 0 var(--tile-edge), 0 12px 22px rgba(0, 0, 0, 0.45); }
+.rt[data-lift], .rt[data-land]:not(.well) { opacity: 0.3; }
+/* The floating tile: drag.ts sets its translate (follows the finger) and scale (eases to the board's tile size over the board). */
+.fly { position: fixed; z-index: 50; left: 0; top: 0; pointer-events: none; transition: scale 0.12s var(--ease-out); box-shadow: 0 0 0 3px var(--gold), inset 0 -3px 0 var(--tile-edge), 0 12px 22px rgba(0, 0, 0, 0.45); }
 
 /* ---- dock: [exchange][pass] [PLAY] [recall][shuffle] ---- */
 .dock { grid-area: dock; display: grid; grid-template-columns: 44px 44px minmax(0, 1fr) 44px 44px; gap: 8px; align-items: center; padding: 0 4px; }
@@ -297,7 +306,8 @@ svg { display: block; }
    ============================================================ */
 .ov { position: fixed; inset: 0; z-index: 20; }
 .scrim { position: absolute; inset: 0; width: 100%; background: var(--scrim); animation: fade 0.2s ease-out; }
-.scrim.heavy { background: rgba(8, 22, 16, 0.82); }
+/* Darker toward the centre, where the stage's text sits over the first word on the board (no card). */
+.scrim.heavy { background: radial-gradient(closest-side, rgba(8, 22, 16, 0.93), rgba(8, 22, 16, 0.82)); }
 @keyframes fade { from { opacity: 0; } }
 
 /* paper bottom sheet ("score pad"); a side sheet in landscape */
@@ -332,9 +342,6 @@ svg { display: block; }
 .pad td.now { background: #fbefc7; }
 .pad .n { width: 1%; padding: 0 6px 0 0; border-right: 0; color: var(--paper-2); font-size: 11px; text-align: right; }
 .pad th.n { border-bottom: 2px solid var(--paper-ink); }
-.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 6px; }
-.chip { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 99px; background: rgba(42, 29, 16, 0.06); font-size: 14px; font-weight: 650; }
-.chip .ico { width: 16px; height: 16px; }
 .line { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 2px; border-top: 1px solid var(--rule); font-weight: 650; text-align: left; }
 .line .ico { color: var(--paper-2); }
 .line.danger, .line.danger .ico { color: var(--bad); }
@@ -440,29 +447,13 @@ details[open] > summary .chev { transform: rotate(180deg); }
 .mode {
   aspect-ratio: 1/1.05; max-height: 150px; border-radius: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
   background: linear-gradient(var(--tile), var(--tile-2)); color: var(--tile-ink); font-weight: 800; font-size: 16px;
-  box-shadow: inset 0 -5px 0 var(--tile-edge), 0 6px 14px rgba(0, 0, 0, 0.3); transition: transform 0.12s;
+  box-shadow: inset 0 -5px 0 var(--tile-edge), 0 6px 14px rgba(0, 0, 0, 0.3);
 }
-.mode:active { transform: translateY(2px); }
 .mode .ico { width: 34px; height: 34px; stroke-width: 1.8; }
-.opts > summary { list-style: none; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 4px; color: var(--ink-2); font-weight: 650; cursor: pointer; border-top: 1px solid rgba(243, 236, 218, 0.14); }
-.opts > summary::-webkit-details-marker { display: none; }
-.orow { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 0 4px; border-top: 1px solid rgba(243, 236, 218, 0.08); }
-.ol { display: flex; align-items: center; gap: 10px; font-weight: 650; }
-.ol .ico { color: var(--ink-2); }
-.orow .r { display: flex; align-items: center; gap: 10px; }
-.orow.dim .step { opacity: 0.5; }
 .seg { display: inline-flex; padding: 3px; border-radius: 12px; background: rgba(0, 0, 0, 0.22); gap: 2px; }
 .seg button { min-width: 44px; height: 38px; padding: 0 12px; border-radius: 9px; font-weight: 700; color: var(--ink-2); display: inline-flex; align-items: center; gap: 6px; }
 .seg button[aria-checked='true'], .seg button[aria-selected='true'] { background: var(--ink); color: var(--tile-ink); }
 .seg button:disabled { opacity: 0.4; }
-.step { display: inline-flex; align-items: center; border-radius: 12px; background: rgba(0, 0, 0, 0.22); }
-.step button { width: 44px; height: 44px; font-size: 20px; font-weight: 700; }
-.step button:disabled { opacity: 0.35; }
-.step output { min-width: 32px; text-align: center; font-weight: 800; font-variant-numeric: tabular-nums; }
-.sw { width: 52px; height: 32px; border-radius: 99px; background: rgba(0, 0, 0, 0.3); position: relative; flex: none; transition: background 0.2s; }
-.sw::after { content: ''; position: absolute; top: 3px; left: 3px; width: 26px; height: 26px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); transition: transform 0.2s; }
-.sw[aria-checked='true'] { background: var(--gold); }
-.sw[aria-checked='true']::after { transform: translateX(20px); }
 
 .pair .col { align-items: center; gap: 18px; }
 .qr { width: min(100%, 58vh, 420px); aspect-ratio: 1; background: #fff; border-radius: 18px; padding: 3%; box-shadow: 0 10px 26px rgba(0, 0, 0, 0.3); display: grid; place-items: center; }
@@ -518,6 +509,14 @@ details[open] > summary .chev { transform: rotate(180deg); }
   .letters .lt:hover { filter: brightness(1.05); }
 }
 
+/* Reduced motion: every animation and transition jumps to its end in 1 ms (so animationend and transitionend still fire and the
+   one-shot classes clean up), infinite pulses turn static, staggers collapse. The functional spinners keep spinning. JS motion
+   checks reduced() in motion.ts. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; }
+  *, *::before, *::after {
+    animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important; transition-delay: 0s !important;
+  }
+  .spin { animation-duration: 0.9s !important; animation-iteration-count: infinite !important; }
+  .ring.go::after { animation-duration: 1s !important; animation-iteration-count: infinite !important; }
 }

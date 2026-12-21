@@ -1,1 +1,87 @@
-/* lobby: see docs/design/ux-polish.md */
+/* Lobby (docs/design/ux-polish.md section 1): the rules line, the Ready gate, the game-over stage and Home's press feel.
+   Loaded after style.css and tiles.css. Motion is transform/opacity only; the reduced-motion block in style.css shortens it. */
+
+/* ---------- rules line (rules.ts): 44 px chips, each a label with an invisible native <select> on top ---------- */
+.rules { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 100%; }
+.rc {
+  position: relative; isolation: isolate; display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 12px; border-radius: 12px;
+  font-weight: 700; font-size: 15px; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.rc .ico { width: 16px; height: 16px; }
+.rc .cv { width: 14px; height: 14px; margin-right: -3px; opacity: 0.7; transition: opacity 0.2s; }
+.rc.lock .cv { opacity: 0; }
+.rc.lock { opacity: 0.8; }
+/* The select covers the whole chip, so a tap anywhere opens the platform's picker; 16 px stops iOS from zooming in. */
+.rc select {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; border-radius: inherit; opacity: 0;
+  font-size: 16px; color: inherit; background: none; -webkit-appearance: none; appearance: none; cursor: pointer;
+}
+.rc select:disabled { cursor: default; }
+.rc:has(select:focus-visible) { outline: 2px solid var(--gold); outline-offset: 2px; }
+/* The change flash: a gold layer under the label fades out (opacity only). */
+.rc::after { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--gold); opacity: 0; pointer-events: none; }
+.rc.flash::after { animation: rflash 600ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)) both; }
+@keyframes rflash { from { opacity: 0.9; } to { opacity: 0; } }
+/* Dictionary under the tile-set chip: a bar while it downloads, a red ring when the download failed. */
+.rc .dbar { position: absolute; left: 10px; right: 10px; bottom: -7px; height: 3px; border-radius: 2px; overflow: hidden; background: rgba(243, 236, 218, 0.15); pointer-events: none; }
+.rc .dbar > span { display: block; height: 100%; width: 0; background: var(--gold); transition: width 0.2s; }
+.rc.derr { box-shadow: inset 0 0 0 2px #e0675c; }
+
+/* felt: chips on the table; the tile set is drawn as an ivory tile, like Home's EN/RU tiles */
+.rules.felt .rc { background: rgba(243, 236, 218, 0.08); color: var(--ink); }
+.rules.felt .rc > .ico:not(.cv) { color: var(--ink-2); }
+.rules.felt .rc.tset { color: var(--tile-ink); background: linear-gradient(var(--tile), var(--tile-2)); box-shadow: inset 0 -3px 0 var(--tile-edge); font-weight: 800; }
+.rules.felt .rc.tset > .ico:not(.cv) { display: none; }
+.rules.felt .rc.tset.derr { box-shadow: inset 0 -3px 0 var(--tile-edge), 0 0 0 2px #e0675c; }
+.rules.felt .rc.tset::after { background: var(--gold-hi); }
+
+/* paper: the Menu's score pad; read-only chips there are compact pills */
+.rules.paper { justify-content: flex-start; }
+.rules.paper .rc { background: rgba(42, 29, 16, 0.06); color: var(--paper-ink); }
+.rules.paper .rc > .ico:not(.cv) { color: var(--paper-2); }
+.rules.paper.ro .rc { height: 32px; border-radius: 99px; font-size: 14px; font-weight: 650; }
+.rules.paper .rc .dbar { background: rgba(42, 29, 16, 0.12); }
+.rules.paper .rc.derr { box-shadow: inset 0 0 0 2px var(--bad); }
+
+@media (hover: hover) {
+  .rules.felt:not(.ro) .rc:not(.lock):hover { background: rgba(243, 236, 218, 0.14); }
+  .rules.felt:not(.ro) .rc.tset:not(.lock):hover { background: linear-gradient(var(--tile), var(--tile-2)); filter: brightness(1.04); }
+  .rules.paper:not(.ro) .rc:not(.lock):hover { background: rgba(42, 29, 16, 0.12); }
+}
+
+/* ---------- Ready gate ---------- */
+/* Avatar 48 + name 44 + check 16 + gaps: the column keeps its height while the check is hidden, so a Ready mark shifts nothing. */
+.gp { gap: 2px; min-height: 112px; }
+.gp .nm {
+  display: block; width: min(104px, calc((100vw - 188px) / 2)); height: 44px; line-height: 44px; text-align: center; font-size: 16px; font-weight: 700;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* My own name is a borderless field: tap it to edit in place. */
+.gp input.nm {
+  padding: 0 2px; margin: 0; border: 0; border-bottom: 1.5px dashed rgba(243, 236, 218, 0.35); border-radius: 0; background: none; color: var(--ink);
+  outline: none; -webkit-appearance: none; appearance: none; -webkit-user-select: text; user-select: text;
+}
+.gp input.nm:focus { border-bottom: 2px solid var(--gold); }
+.gp input.nm::placeholder { color: rgba(185, 207, 194, 0.6); }
+.gp .ok.pop { animation: okpop 200ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)) both; }
+@keyframes okpop { from { scale: 0.4; opacity: 0; } 60% { scale: 1.1; opacity: 1; } to { scale: 1; } }
+.ring .dg { display: block; }
+.ring .dg.settle { animation: dsettle 250ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)) both; }
+@keyframes dsettle { from { scale: 1.3; opacity: 0.4; } }
+
+/* ---------- game over ---------- */
+.crownw { display: block; }
+.crownw.drop { animation: cdrop 260ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)) both; }
+@keyframes cdrop { from { translate: 0 -8px; opacity: 0; } 70% { translate: 0 1.5px; opacity: 1; } to { translate: 0 0; } }
+.fp small.in { animation: adjin 300ms ease-out 250ms both; }
+@keyframes adjin { from { opacity: 0; } }
+
+/* ---------- Home: press feel on the mode tiles ---------- */
+.mode { transition: scale 160ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)), filter 160ms; }
+.mode:active { transform: none; scale: 0.97; filter: brightness(0.96); transition-duration: 80ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  /* The rules flash is a colour cue, not movement: it keeps its length. Pressing only darkens. */
+  .rc.flash::after { animation: rflash 600ms ease-out both !important; }
+  .mode:active { scale: none; }
+}

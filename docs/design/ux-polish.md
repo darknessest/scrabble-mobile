@@ -53,7 +53,7 @@ keep `animationend` firing); infinite pulses become static; the spinner keeps sp
 
 | Moment | Motion |
 | --- | --- |
-| Hand dealt (start, Go, rematch) / refill after a move or exchange | New tiles rise from behind the ledge, 200 ms with a small overshoot, 45 ms stagger. Refill animates only new ids. Resume deals silently. |
+| Hand dealt (start, Go, rematch) / refill after a move or exchange | New tiles rise from behind the ledge, 200 ms with a small overshoot, 45 ms stagger. Refill animates only new ids and waits for my word to stamp (and its bingo), so it rises with its own deal cue. Resume deals silently. |
 | Tile lands (tap, drop, move) | Scale 1.12 → 1 into the pending lift, 130 ms. A dropped ghost glides into the target cell (~140 ms) instead of vanishing; an invalid drop glides back to its source (180 ms). |
 | Drag over the board | The floating tile eases toward cell size so the neighbourhood stays visible; the hovered cell keeps its premium colour and gets a gold inset ring. |
 | Shuffle / reorder | FLIP glide to new slots, 220 ms; shuffle adds a 0–30 ms random delay per tile. Cancelled on pointerdown; skipped while a tile is lifted. |
@@ -68,7 +68,7 @@ keep `animationend` firing); infinite pulses become static; the spinner keeps sp
 | Toasts | Exit fade (160 ms). |
 | Ready gate | Check marks pop; each countdown digit settles from 1.3×. |
 | Game over | Crown drops in; final scores tick from the pre-adjustment totals. |
-| Press feel | Mode tiles, Play, dock icons, letter and rack tiles scale to 0.97 while pressed. |
+| Press feel | Mode tiles, Play, dock icons and letter tiles scale to 0.97 while pressed; rack tiles lift 3 px with a deeper shadow. |
 | Screens | Flow screens fade and rise 8 px on entry; the game screen fades only (the fixed drag layer must not get a transformed ancestor). |
 
 ## 3. Sound and haptics

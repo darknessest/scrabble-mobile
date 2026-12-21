@@ -11,7 +11,7 @@ import type { Snapshot } from '../storage/persist';
 import type { AppDeps, Dictionary, Link } from './deps';
 import { ERROR_TEXT, errorText } from './errors';
 import { moveItem, reconcileOrder, sanitizeDraft, toDraft, toPlacement } from './local';
-import { loadPrefs, savePrefs, sanitizePrefs } from './prefs';
+import { loadPrefs, savePrefs, sanitizePrefs, sanitizeSettings } from './prefs';
 import type { AppActions, AppState, DictKey, LinkStatus, PairState, Toast } from './types';
 
 const TOAST_MS = 3500;
@@ -100,6 +100,13 @@ export function createApp(deps: AppDeps): App {
   let pausedTurnMs: number | null = null; // host: turn time left while the client is away
   let saved: Snapshot | null = null; // resumable snapshot shown on home
   let armedFor = '';
+  // Host: session rev of the last rules change. A ready or rematch the guest sent for an older rev consented to rules that
+  // have since changed, so it is ignored. Not persisted: after a reload every rev counts (the ready flags are cleared anyway).
+  let rulesRev = 0;
+  // Host: Ready tapped while the stored session dictionary was still loading into memory; marked once it is in.
+  let readyOnLoad: DictKey | null = null;
+  // Authority: its Rematch, held while the next game's dictionary is not in memory yet; marked once it is in.
+  let rematchOnLoad: DictKey | null = null;
   let overShownFor = '';
   let timeoutShownFor = '';
   let toastSeq = 0;
@@ -265,8 +272,18 @@ export function createApp(deps: AppDeps): App {
         if (key !== wordsKey) return;
         words = list;
         setLocal({ evaluation: evaluateLocal() });
+        if (readyOnLoad === key && state.me) {
+          readyOnLoad = null;
+          markReady(state.me);
+        }
+        if (rematchOnLoad === key && state.me) {
+          rematchOnLoad = null;
+          markRematch(state.me);
+        }
       },
       (e) => {
+        if (readyOnLoad === key) readyOnLoad = null;
+        if (rematchOnLoad === key) rematchOnLoad = null;
         setDict(key, { state: 'error' });
         log(`dictionary ${key}: ${describe(e)}`);
         toast('Dictionary download failed', 'bad');
@@ -403,6 +420,8 @@ export function createApp(deps: AppDeps): App {
   function markReady(player: PlayerId) {
     const s = state.session;
     if (!s || s.started || s.ready[player]) return;
+    // The host judges every word, so its own Ready waits for the session dictionary (the gate disables the button).
+    if (state.role === 'host' && player === state.me && !words) return;
     const ready = { ...s.ready, [player]: true };
     if (Object.values(ready).every(Boolean)) setClock({ startsAt: clock.now() + COUNTDOWN_MS });
     commit({ ready });
@@ -410,12 +429,21 @@ export function createApp(deps: AppDeps): App {
 
   function markRematch(player: PlayerId) {
     const s = state.session;
-    if (!game?.ended || !s || s.rematch[player]) return;
+    const me = state.me;
+    if (!game?.ended || !s || !me || s.rematch[player]) return;
     const rematch = { ...s.rematch, [player]: true };
+    // The authority judges every word of the next game, so its own mark counts only with the session dictionary in memory (a
+    // changed tile set downloads one, a resumed session loads one). Until then the mark is held and lands once it is in.
+    if (!words && rematch[me]) {
+      rematchOnLoad = wordsKey;
+      rematch[me] = false;
+      if (player === me) return;
+    }
     if (!Object.values(rematch).every(Boolean)) return commit({ rematch });
-    // Everyone agreed: same players and settings, a new session id, no ready gate.
+    // Everyone agreed: same players, the session's (possibly changed) settings, a new session id, no ready gate.
     const id = newId();
-    game = newGame({ sessionId: id, players: game.players, language: s.settings.language, rules: game.rules, rng: deps.random });
+    const { language, minWordLength } = s.settings;
+    game = newGame({ sessionId: id, players: game.players, language, rules: { minWordLength }, rng: deps.random });
     commit({ id, ready: flags(game.players, true), started: true, rematch: flags(game.players, false), lastTimeout: null });
   }
 
@@ -596,8 +624,11 @@ export function createApp(deps: AppDeps): App {
   function onIntent(intent: ClientIntent) {
     const opponent = state.opponent;
     if (!opponent || !game) return;
-    if (intent.type === 'ready') return markReady(opponent);
-    if (intent.type === 'rematch') return markRematch(opponent);
+    if (intent.type === 'ready' || intent.type === 'rematch') {
+      // Consent given for rules that changed since (the guest gets the new rules in the broadcast it is about to receive).
+      if (typeof intent.rev === 'number' && intent.rev < rulesRev) return log(`ignored ${intent.type} for rev ${intent.rev}`);
+      return intent.type === 'ready' ? markReady(opponent) : markRematch(opponent);
+    }
     if (intent.type !== 'action') return;
     // Only intents for the current move count, so a repeated or late intent is a no-op.
     if (intent.moveNumber !== game.moveNumber || !REMOTE_ACTIONS.has(intent.action?.type)) {
@@ -655,6 +686,8 @@ export function createApp(deps: AppDeps): App {
     wordsKey = null;
     room = null;
     pausedTurnMs = null;
+    rulesRev = 0;
+    readyOnLoad = rematchOnLoad = null;
     armedFor = overShownFor = timeoutShownFor = '';
     set({
       role: null,
@@ -872,17 +905,59 @@ export function createApp(deps: AppDeps): App {
     },
 
     setSessionSettings(patch) {
-      void patch; // lobby work: see docs/design/ux-polish.md section 1
+      const s = state.session;
+      const me = state.me;
+      if (!game || !s || !me) return;
+      const beforeStart = state.role === 'host' && !s.started && state.clock.startsAt === null && !game.ended && game.moveNumber === 0;
+      const afterEnd = isAuthority() && !!game.ended && !Object.values(s.rematch).every(Boolean);
+      if (!beforeStart && !afterEnd) return;
+      const prev = s.settings;
+      const settings = sanitizeSettings({ ...prev, ...patch, timer: { ...prev.timer, ...patch.timer } });
+      const changed = {
+        language: settings.language !== prev.language,
+        minWordLength: settings.minWordLength !== prev.minWordLength,
+        // ruVariant matters only through the dictionary it picks (it is ignored for EN).
+        other:
+          dictKeyFor(settings.language, settings.ruVariant) !== dictKeyFor(prev.language, prev.ruVariant) ||
+          settings.timer.enabled !== prev.timer.enabled ||
+          settings.timer.seconds !== prev.timer.seconds,
+      };
+      if (!changed.language && !changed.minWordLength && !changed.other) return;
+
+      const prefs = sanitizePrefs({ ...state.prefs, ...settings });
+      savePrefs(deps.prefs, prefs);
+      set({ prefs });
+      ensureSessionDict(settings);
+      readyOnLoad = null;
+      rematchOnLoad = null;
+      if (beforeStart) {
+        // Nothing is played yet: a new tile set needs a new bag (same session id, move 0); a new minimum only patches the
+        // rules; the timer applies when the countdown ends.
+        if (changed.language) {
+          game = newGame({ sessionId: s.id, players: game.players, language: settings.language, rules: { minWordLength: settings.minWordLength }, rng: deps.random });
+          setLocal({ selected: null });
+        } else if (changed.minWordLength) {
+          game = { ...game, rules: { ...game.rules, minWordLength: settings.minWordLength } };
+        }
+        commit({ settings, ready: flags(game.players, false) });
+      } else {
+        // Between games: the next game is built from these settings; the other player agrees again through Rematch.
+        commit({ settings, rematch: Object.fromEntries(game.players.map((p) => [p, p === me && s.rematch[p]])) });
+      }
+      rulesRev = state.session?.rev ?? 0;
     },
 
     ready() {
-      if (state.role === 'host' && state.me) markReady(state.me);
-      else if (state.role === 'client') send({ t: 'intent', intent: { type: 'ready' } });
+      if (state.role === 'host' && state.me) {
+        // A stored dictionary is still loading into memory: Ready lands once it is in.
+        if (!words && wordsKey && state.dicts[wordsKey].state === 'ready') readyOnLoad = wordsKey;
+        markReady(state.me);
+      } else if (state.role === 'client') send({ t: 'intent', intent: { type: 'ready', rev: state.session?.rev } });
     },
 
     rematch() {
       if (isAuthority() && state.me) markRematch(state.me);
-      else if (state.role === 'client') send({ t: 'intent', intent: { type: 'rematch' } });
+      else if (state.role === 'client') send({ t: 'intent', intent: { type: 'rematch', rev: state.session?.rev } });
     },
 
     reconnect() {

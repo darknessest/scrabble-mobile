@@ -1,5 +1,5 @@
 import type { AppDeps } from './deps';
-import type { AppState } from './types';
+import type { AppState, SessionSettings } from './types';
 
 type Prefs = AppState['prefs'];
 
@@ -21,6 +21,12 @@ export function sanitizePrefs(raw: unknown): Prefs {
     sound: typeof p.sound === 'boolean' ? p.sound : true,
     haptics: typeof p.haptics === 'boolean' ? p.haptics : true,
   };
+}
+
+/** The rules part of prefs with the same clamps (min word 2..15, timer 60..600 s), for session settings. */
+export function sanitizeSettings(raw: unknown): SessionSettings {
+  const { language, ruVariant, minWordLength, timer } = sanitizePrefs(raw);
+  return { language, ruVariant, minWordLength, timer };
 }
 
 export function loadPrefs(store: AppDeps['prefs']): Prefs {

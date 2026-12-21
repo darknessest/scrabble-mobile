@@ -78,6 +78,9 @@ the exports listed below.
   ordered, so there is no sequencing, acknowledgement or retry layer. Every host change is broadcast as a full redacted `state` with a
   monotonic `session.rev`. Clock values are relative durations. The host attributes every client message to the session's remote
   player; there are no player ids on the wire.
+  The `ready` and `rematch` intents carry the `session.rev` the guest was shown; the host ignores one older than its last rules
+  change, so a tap made against rules the host has since changed never counts as agreement (a missing rev, from an older build, is
+  accepted).
 - `peer.ts`: `PeerLink { status, send, onMessage, onStatus, close }`.
   - `createRelayLink({ relayUrl, room, role, token, iceServers })`: WebSocket signaling through the relay, trickle ICE, automatic ICE
     restart and re-join after drops or reloads. Close code 4003 (role taken by another device) is final, not retried. If a host offer
@@ -119,6 +122,10 @@ the exports listed below.
   times the turn out instead. The client sends intents and keeps its draft until `state` (moveNumber changed) or `reject` arrives;
   word errors are left to the host's dictionary, so only geometry and rack errors stay local. A resumed host game that has not
   started goes back to the pair screen to share the invite again.
+- `actions.setSessionSettings(patch)`: only the authority changes the rules, and only before the countdown (the host in the lobby)
+  or after the game ends (host or solo). Before the start a new tile set deals a new bag and every change clears both Ready flags;
+  after the end the next game is built from the new rules and the other player agrees again through Rematch. The host's own Ready
+  or Rematch waits until its dictionary is in memory.
 - A relay client keeps its room in the address bar (`#room=K7Q-XM2`) while in the session, so a reload re-joins and the host resends
   the full state; ending the session clears it. A join link opened in a tab that already runs the app arrives as a `hashchange`.
 - While online, the dictionary for the chosen tile set is fetched as soon as it is known to be missing (boot, a tile-set change,
@@ -127,3 +134,17 @@ the exports listed below.
 - The view (`ui/`) builds the 225-cell board once and patches cells. It supports tap-to-select / tap-to-place, drag and drop with
   pointer events, keyboard navigation, and aria labels. Layout: one `100dvh` grid that never scrolls; the board side length is
   `min(free width, free height)`. Design reference: `docs/design/mockup.html`.
+- Feedback layer (`docs/design/ux-polish.md`):
+  - `ui/events.ts`: `diffEvents(prev, next)` turns two consecutive `AppState`s into `UiEvent`s (deal, draw, move, pass, exchange,
+    turn, reject, ready, rules, start, link, over). `ui/index.ts` computes them once per frame and hands them to the views and to
+    `fx`, so nothing animates or sounds on a first render or a resume, and a remote change sounds the same as a local one.
+  - `ui/fx.ts`: sound and vibration behind one facade (`fx(name)` for gestures at their call site, `handle(events)` for state
+    changes), with the Sound and Vibration switches from `prefs`. `ui/sound.ts` synthesizes every cue with Web Audio (no audio
+    files), unlocks on the first tap, and asks iOS for the `ambient` audio session so the silent switch and the user's music win.
+    Vibration uses `navigator.vibrate`, so it exists only on Android.
+  - `ui/motion.ts`: shared durations and easings (`T`), `reduced()`, one-shot CSS classes (`once`), FLIP, and count-up numbers.
+    Tile keyframes live in `ui/tiles.css`. Reduced motion turns movement into short fades.
+  - `ui/rules.ts`: the rules line (tile set, timer, minimum word length as native `<select>` chips), used on Home, in the lobby, on
+    the game-over screen and read-only in the Menu.
+  - `ui/wake.ts`: a Screen Wake Lock while a game is on screen. Sheets push a history entry, so the back gesture closes them; a
+    hidden tab shows "your turn" in its title and app badge.

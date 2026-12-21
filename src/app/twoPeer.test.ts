@@ -1,8 +1,10 @@
 // Two devices playing over a link: host app ↔ wire (JSON) ↔ client app, both driven through their public actions.
-// Locks the host-authority contract: the client never receives the host's tiles, the host scores and rejects moves,
-// and two rounds of scoreless turns end the game with the same result on both screens.
+// Locks the host-authority contract: the host sets the house rules before Ready (a Ready given for older rules does not
+// count), the client never receives the host's tiles, the host scores and rejects moves, and two rounds of scoreless turns
+// end the game with the same result on both screens.
 import { expect, test } from 'vitest';
 import type { AppDeps, Dictionary, Link } from './deps';
+import { errorText } from './errors';
 import { createApp, type App } from './store';
 import type { LinkStatus } from './types';
 import type { WireMessage } from '../net/protocol';
@@ -112,8 +114,19 @@ function device(clock: ReturnType<typeof manualClock>, relay: ReturnType<typeof 
 
 const rackIds = (app: App) => app.getState().view!.rack.map((t) => t.id);
 const rackValue = (app: App) => app.getState().view!.rack.reduce((sum, t) => sum + t.value, 0);
+const toastTexts = (app: App) => app.getState().ui.toasts.map((t) => t.text);
 
-test('host and client play a game over the link: redacted views, host-scored moves, forged moves rejected, scoreless end', async () => {
+/** Places `word` from the rack along row y, starting at column x. */
+function placeWord(app: App, word: string, x: number, y: number) {
+  const rack = app.getState().view!.rack;
+  [...word].forEach((letter, i) => {
+    const tile = rack.find((t) => t.letter === letter && !app.getState().local.placements.some((p) => p.tileId === t.id))!;
+    app.actions.selectTile(tile.id);
+    app.actions.place(tile.id, x + i, y);
+  });
+}
+
+test('host and client play a game over the link: host-set rules, stale Ready ignored, redacted views, host-scored moves, forged moves rejected, scoreless end', async () => {
   const clock = manualClock();
   const relay = memoryRelay();
   const host = device(clock, relay, 8);
@@ -125,6 +138,15 @@ test('host and client play a game over the link: redacted views, host-scored mov
   expect(client.getState().screen).toBe('game');
   expect(host.getState().session!.names.client).toBe('Guest');
 
+  // Before Ready the host raises the minimum word length and shortens the timer. The guest's Ready crosses the change on
+  // the wire, carrying the rev it was shown, so it does not count: the guest sees the new rules with Ready still open.
+  host.actions.setSessionSettings({ minWordLength: 4, timer: { enabled: true, seconds: 120 } });
+  client.actions.ready();
+  await flush();
+  expect(client.getState().session!.settings).toMatchObject({ minWordLength: 4, timer: { enabled: true, seconds: 120 } });
+  expect(host.getState().session!.ready.client).toBe(false);
+  expect(client.getState().session!.ready.client).toBe(false);
+
   host.actions.ready();
   client.actions.ready();
   await flush();
@@ -132,6 +154,11 @@ test('host and client play a game over the link: redacted views, host-scored mov
   await flush();
   expect(host.getState().session!.started).toBe(true);
   expect(client.getState().session!.started).toBe(true);
+  // The first turn runs on the new timer, and the rules are fixed once the game has started.
+  expect(client.getState().clock.turnEndsAt! - clock.api.now()).toBe(120_000);
+  const startedRev = host.getState().session!.rev;
+  host.actions.setSessionSettings({ minWordLength: 2 });
+  expect(host.getState().session!.rev).toBe(startedRev);
 
   // Redaction: the client's view has its own rack only; nothing the host sent names a host tile.
   const hostTiles = rackIds(host);
@@ -143,13 +170,17 @@ test('host and client play a game over the link: redacted views, host-scored mov
   const sentToClient = JSON.stringify(relay.wire.filter((w) => w.from === 'host'));
   for (const id of hostTiles) expect(sentToClient).not.toContain(JSON.stringify(id));
 
+  // COW is a word, but under the new minimum of 4 the host refuses it and nothing is played.
+  placeWord(host, 'COW', 6, 7);
+  expect(host.getState().local.evaluation).toMatchObject({ ok: false, error: 'too_short' });
+  host.actions.play();
+  await flush();
+  expect(toastTexts(host)).toContain(errorText('too_short', 'COW'));
+  expect(client.getState().view!.moveNumber).toBe(0);
+  host.actions.recallAll();
+
   // Host plays COWED across the start square at G8..K8: (3+1+4+1+2) × 2 = 22.
-  const rack = host.getState().view!.rack;
-  [...'COWED'].forEach((letter, i) => {
-    const tile = rack.find((t) => t.letter === letter && !host.getState().local.placements.some((p) => p.tileId === t.id))!;
-    host.actions.selectTile(tile.id);
-    host.actions.place(tile.id, 6 + i, 7);
-  });
+  placeWord(host, 'COWED', 6, 7);
   expect(host.getState().local.evaluation).toMatchObject({ ok: true, score: 22 });
   host.actions.play();
   await flush();
@@ -167,6 +198,15 @@ test('host and client play a game over the link: redacted views, host-scored mov
   expect(client.getState().ui.toasts.some((t) => t.tone === 'bad')).toBe(true);
   expect(host.getState().view!.moveNumber).toBe(afterMove.moveNumber);
   expect(host.getState().view!.board[7][11]).toBeNull();
+
+  // A 3-letter word from the guest (down from the C of COWED) is refused by the host as too short, on the guest's screen too.
+  const [down1, down2] = client.getState().view!.rack.filter((t) => !t.blank);
+  const placements = [{ x: 6, y: 8, tileId: down1.id }, { x: 6, y: 9, tileId: down2.id }];
+  relay.ends.client!.send({ t: 'intent', intent: { type: 'action', moveNumber: afterMove.moveNumber, action: { type: 'move', placements } } });
+  await flush();
+  expect(relay.wire.some((w) => w.from === 'host' && w.msg.t === 'reject' && w.msg.error === 'too_short')).toBe(true);
+  expect(toastTexts(client)).toContain(errorText('too_short', `C${down1.letter}${down2.letter}`));
+  expect(host.getState().view!.moveNumber).toBe(afterMove.moveNumber);
 
   // Two rounds of scoreless turns (client, host, client, host) end the game.
   for (const app of [client, host, client, host]) {

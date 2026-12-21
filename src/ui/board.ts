@@ -4,6 +4,7 @@ import type { Premium } from '../core/types';
 import { h, text } from './dom';
 import type { UiEvent } from './events';
 import { cellName } from './format';
+import { once, T } from './motion';
 
 const N = BOARD_SIZE;
 const START = CENTER * N + CENTER;
@@ -17,6 +18,21 @@ const PREMIUM: Record<Premium, { cls: string; mark: string; name: string }> = {
 };
 
 const STEP: Record<string, number | undefined> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -N, ArrowDown: N };
+
+/** One-shot tile classes (tiles.css). patch() keeps them when it rewrites a tile's class, so a running beat is not cut short. */
+const FX = ['land', 'stamp', 'reveal', 'shake', 'sheen'];
+/** Extra time a one-shot class waits for its animationend before the fallback timer removes it. */
+const SLACK = 300;
+/** Opacity a revealed tile starts from when that cell showed the opponent's dashed draft (the ghost's fill alpha). */
+const GHOST_ALPHA = 0.42;
+/** The one-shots that animate the tile box itself share its `animation` property. */
+const OWN = ['land', 'stamp', 'reveal', 'shake'];
+
+/** Starts one of OWN and ends the others: a beat cut short by a newer one would otherwise start over when the newer one ends. */
+function beat(tile: HTMLElement, cls: string, fallbackMs: number, name: string): void {
+  for (const c of OWN) if (c !== cls) tile.classList.remove(c);
+  once(tile, cls, fallbackMs, name);
+}
 
 interface Look {
   kind: 'pend' | 'ghost' | 'q' | '';
@@ -49,9 +65,15 @@ export interface BoardView {
 /** The 225 cells are built once; update() patches only cells whose look changed. */
 export function createBoard(onCell: (x: number, y: number) => void): BoardView {
   const grid = h('div', { class: 'board', role: 'group', 'aria-label': 'Board' });
+  // The keyframes in tiles.css stagger by --i times these, so sound (fx) can schedule clacks on the same grid.
+  grid.style.setProperty('--stg-stamp', `${T.stagger.stamp}ms`);
+  grid.style.setProperty('--stg-reveal', `${T.stagger.reveal}ms`);
+  grid.style.setProperty('--stg-sheen', `${T.stagger.sheen}ms`);
   const zone = h('div', { class: 'zone' }, grid);
   const badge = h('span', { class: 'badge', 'aria-hidden': 'true' });
   const cells: Cell[] = [];
+  /** Cells that showed the opponent's dashed draft on the previous render (their reveal starts from the ghost's opacity). */
+  let ghostsBefore = new Set<number>();
 
   for (let i = 0; i < N * N; i++) {
     const x = i % N;
@@ -106,6 +128,7 @@ export function createBoard(onCell: (x: number, y: number) => void): BoardView {
   function patch(cell: Cell, look: Look | null): void {
     const key = look ? `${look.kind}|${look.letter}|${look.value}|${look.blank}|${look.last}` : '';
     if (cell.key === key) return;
+    const wasPending = cell.key.startsWith('pend|');
     cell.key = key;
     cell.tile.hidden = !look;
     cell.btn.classList.toggle('full', !!look);
@@ -113,7 +136,10 @@ export function createBoard(onCell: (x: number, y: number) => void): BoardView {
       cell.btn.setAttribute('aria-label', cell.emptyLabel);
       return;
     }
-    cell.tile.className = `tile${look.kind ? ` ${look.kind}` : ''}${look.blank ? ' bl' : ''}${look.last ? ' last' : ''}`;
+    const running = FX.filter((c) => cell.tile.classList.contains(c)).map((c) => ` ${c}`).join('');
+    cell.tile.className = `tile${look.kind ? ` ${look.kind}` : ''}${look.blank ? ' bl' : ''}${look.last ? ' last' : ''}${running}`;
+    // Tap, drop or move: the tile settles into the pending lift.
+    if (look.kind === 'pend' && !wasPending) beat(cell.tile, 'land', T.dur.land + SLACK, 'tLand');
     text(cell.letter, look.letter);
     text(cell.value, look.value);
     const at = cell.emptyLabel.split(' ')[0];
@@ -123,8 +149,51 @@ export function createBoard(onCell: (x: number, y: number) => void): BoardView {
     cell.btn.setAttribute('aria-label', `${at} ${what}${note}`);
   }
 
+  /** A word was played: my tiles stamp, the opponent's drop in, a +N chip rises from the last tile; a bingo adds the sheen. */
+  function playMove(e: Extract<UiEvent, { t: 'move' }>): void {
+    const mine = e.by === 'me';
+    const cls = mine ? 'stamp' : 'reveal';
+    const step = mine ? T.stagger.stamp : T.stagger.reveal;
+    const dur = mine ? T.dur.stamp : T.dur.reveal;
+    const tiles: HTMLElement[] = [];
+    e.cells.forEach((c, i) => {
+      const cell = cells[c.y * N + c.x];
+      if (!cell || cell.tile.hidden) return;
+      const t = cell.tile;
+      t.style.setProperty('--i', String(i));
+      if (!mine) t.style.setProperty('--o0', ghostsBefore.has(c.y * N + c.x) ? String(GHOST_ALPHA) : '0');
+      beat(t, cls, dur + i * step + SLACK, mine ? 'tStamp' : 'tReveal');
+      tiles.push(t);
+    });
+    const n = e.cells.length;
+    const settled = Math.max(0, n - 1) * step + dur;
+    if (e.bingo) {
+      for (const t of tiles) {
+        t.style.setProperty('--sheen0', `${settled}ms`);
+        once(t, 'sheen', settled + T.dur.sheen + n * T.stagger.sheen + SLACK, 'tSheen');
+      }
+    }
+    const end = e.cells[n - 1];
+    const host = end ? cells[end.y * N + end.x]?.btn : null;
+    if (host) gain(host, e.score, e.bingo, Math.max(0, n - 1) * step + dur / 2);
+  }
+
+  /** The '+N' chip: pops on the word's last tile, then rises and fades. Removed on its animationend or a fallback timer. */
+  function gain(host: HTMLElement, score: number, bingo: boolean, delay: number): void {
+    const chip = h('span', { class: `gain${bingo ? ' bingo' : ''}`, 'aria-hidden': 'true' }, `+${score}`);
+    chip.style.setProperty('--gd', `${Math.round(delay)}ms`);
+    host.append(chip);
+    let timer = 0;
+    const done = (ev?: AnimationEvent) => {
+      if (ev && ev.target !== chip) return;
+      clearTimeout(timer);
+      chip.remove();
+    };
+    chip.addEventListener('animationend', done);
+    timer = window.setTimeout(done, delay + T.dur.chip + 1000);
+  }
+
   function update(s: AppState, events: UiEvent[] = []): void {
-    void events;
     const v = s.view;
     const key = (x: number, y: number) => y * N + x;
     const pending = new Map(s.local.placements.map((p) => [key(p.x, p.y), p]));
@@ -145,12 +214,20 @@ export function createBoard(onCell: (x: number, y: number) => void): BoardView {
       patch(cells[i], look);
     }
 
-    // The score chip sits on the last pending tile in reading order (the end of the word).
+    for (const e of events) if (e.t === 'move') playMove(e);
+    const shown = new Set<number>();
+    for (const i of ghosts.keys()) if (cells[i].key.startsWith('ghost|')) shown.add(i);
+    ghostsBefore = shown;
+
+    // The score chip sits on the last pending tile in reading order (the end of the word); it re-pops when its value changes.
     const ev = s.local.evaluation;
     const end = s.local.placements.reduce((m, p) => Math.max(m, key(p.x, p.y)), -1);
     if (ev && end >= 0) {
-      if (badge.parentElement !== cells[end].btn) cells[end].btn.append(badge);
-      text(badge, ev.ok ? `+${ev.score}` : '✕');
+      const label = ev.ok ? `+${ev.score}` : '✕';
+      const moved = badge.parentElement !== cells[end].btn;
+      if (moved) cells[end].btn.append(badge);
+      if (moved || badge.textContent !== label) once(badge, 'bump', T.med + SLACK, 'bBump');
+      text(badge, label);
     } else {
       badge.remove();
     }
@@ -161,10 +238,17 @@ export function createBoard(onCell: (x: number, y: number) => void): BoardView {
   return {
     zone,
     update,
-    tileRects() {
-      return new Map();
+    tileRects(s) {
+      const rects = new Map<string, DOMRect>();
+      for (const p of s.local.placements) {
+        const cell = cells[p.y * N + p.x];
+        if (cell && !cell.tile.hidden) rects.set(p.tileId, cell.tile.getBoundingClientRect());
+      }
+      return rects;
     },
-    shake() {},
+    shake() {
+      for (const cell of cells) if (cell.key.startsWith('pend|')) beat(cell.tile, 'shake', T.dur.shake + SLACK, 'tShake');
+    },
     cellAt(target) {
       const i = indexOf(target);
       return i < 0 ? null : { x: i % N, y: (i / N) | 0, btn: cells[i].btn };

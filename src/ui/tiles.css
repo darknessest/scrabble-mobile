@@ -1,1 +1,96 @@
-/* tiles: see docs/design/ux-polish.md */
+/* Tiles in motion (docs/design/ux-polish.md section 2). Durations mirror T.dur in src/ui/motion.ts; staggers come from the
+   --stg-* custom properties that board.ts and rack.ts set from T.stagger, times each tile's --i.
+   Only translate, scale and opacity move (the individual properties), so the transforms of .rt.sel, .rt.x, .tile.pend and the
+   floating tile keep working. Every class here is one-shot: motion.once() removes it on animationend or a fallback timer. */
+
+/* ---- rack ---- */
+
+/* Press feel: the tile lifts a little with a deeper shadow while pressed (a selected or picked tile is already lifted). */
+.rt:not(.well):not(.sel):not(.x):active {
+  transform: translateY(-3px);
+  box-shadow: inset 0 -3px 0 var(--tile-edge), 0 6px 9px rgba(40, 20, 5, 0.42);
+}
+
+/* Deal and refill: new tiles rise from behind the ledge with a small overshoot. */
+.rt.rise { animation: rtRise 200ms var(--spring) calc(var(--rise0, 0ms) + var(--i, 0) * var(--stg-deal, 45ms)) backwards; }
+@keyframes rtRise {
+  from { translate: 0 70%; opacity: 0; }
+  60% { opacity: 1; }
+}
+
+/* ---- board ---- */
+
+/* A tile lands (tap, drop, move): it settles into the pending lift. */
+.tile.land { animation: tLand 130ms var(--ease-out); }
+@keyframes tLand { from { scale: 1.12; translate: 0 -0.45cqw; } }
+
+/* My word accepted: the tiles stamp as they take the last-move face. */
+.tile.stamp { animation: tStamp 150ms var(--ease-out) calc(var(--i, 0) * var(--stg-stamp, 35ms)) backwards; }
+@keyframes tStamp { 45% { scale: 1.05; } }
+
+/* The opponent's word drops in (from the dashed draft's opacity when there was one). */
+.tile.reveal { animation: tReveal 180ms var(--ease-out) calc(var(--i, 0) * var(--stg-reveal, 60ms)) backwards; }
+@keyframes tReveal { from { scale: 1.2; opacity: var(--o0, 0); } }
+
+/* Invalid Play: the pending tiles shake, three decaying swings. */
+.tile.shake { animation: tShake 280ms linear; }
+@keyframes tShake {
+  14% { translate: -3px 0; }
+  28% { translate: 3px 0; }
+  43% { translate: -2px 0; }
+  57% { translate: 2px 0; }
+  71% { translate: -1px 0; }
+  86% { translate: 1px 0; }
+}
+
+/* Bingo: a soft light passes across the seven tiles once they have settled. */
+.tile.sheen { overflow: hidden; }
+.tile.sheen::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(105deg, transparent 30%, rgba(255, 251, 236, 0.7) 50%, transparent 70%);
+  translate: -110% 0;
+  animation: tSheen 500ms ease-in-out calc(var(--sheen0, 0ms) + var(--i, 0) * var(--stg-sheen, 40ms)) both;
+}
+@keyframes tSheen {
+  from { translate: -110% 0; }
+  to { translate: 110% 0; }
+}
+
+/* Live score badge: re-pops whenever its value changes while a word is built. */
+.badge.bump { animation: bBump 200ms var(--ease-out); }
+@keyframes bBump {
+  from { scale: 0.6; opacity: 0; }
+  60% { scale: 1.08; opacity: 1; }
+}
+
+/* '+N' gain chip: pops where the live badge sat on the word's last tile, holds, then rises and fades (about 800 ms). */
+.gain {
+  position: absolute; z-index: 5; left: 72%; top: 62%; padding: 0.35cqw 1cqw; border-radius: 99px;
+  background: var(--felt-deep); color: var(--gold-hi); font-size: max(10px, 2.5cqw); font-weight: 800; line-height: 1.2;
+  letter-spacing: 0; white-space: nowrap; font-variant-numeric: tabular-nums; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  pointer-events: none; transform-origin: 30% 50%;
+  animation: tGain 800ms var(--ease-out) var(--gd, 0ms) both;
+}
+.gain.bingo { background: var(--gold); color: var(--gold-ink); }
+@keyframes tGain {
+  from { scale: 0.6; opacity: 0; }
+  15% { scale: 1; opacity: 1; translate: 0 0; }
+  60% { opacity: 1; translate: 0 0; }
+  to { opacity: 0; translate: 0 calc(-1 * max(10px, 2.4cqw)); }
+}
+
+/* Reduced motion (on top of the global 1 ms rule in style.css): tiles that appear fade in over 120 ms with no stagger, and the
+   gain chip stays put for a moment, then fades. The fades keep the keyframe names (redefined here; the later @keyframes wins),
+   because motion.once() waits for that named animation to end and would otherwise fall back to its timer. */
+@media (prefers-reduced-motion: reduce) {
+  .rt:not(.well):not(.sel):not(.x):active { transform: none; filter: brightness(0.94); }
+  .rt.rise, .tile.land, .tile.reveal { animation-duration: 120ms !important; animation-timing-function: ease-out !important; }
+  @keyframes rtRise { from { opacity: 0; } }
+  @keyframes tLand { from { opacity: 0; } }
+  @keyframes tReveal { from { opacity: var(--o0, 0); } }
+  .gain { animation: tGainStill 1050ms linear both !important; }
+}
+@keyframes tGainStill {
+  85% { opacity: 1; }
+  to { opacity: 0; }
+}

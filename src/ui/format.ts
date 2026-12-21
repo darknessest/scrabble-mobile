@@ -1,5 +1,6 @@
 import type { AppState } from '../app/types';
-import type { HistoryEntry, PlayerId } from '../core/types';
+import { TILE_SETS } from '../core/tiles';
+import type { GameView, HistoryEntry, PlayerId } from '../core/types';
 import { h, icon } from './dom';
 
 export function mmss(ms: number): string {
@@ -50,4 +51,19 @@ export function entryKey(e: HistoryEntry | null): string {
 
 export function points(n: number): string {
   return `${n} point${n === 1 ? '' : 's'}`;
+}
+
+/**
+ * Tiles I have not seen, per letter in tile-set order ('' is the blank, last): the tile set minus the board (a blank on the
+ * board counts as a blank, not as its letter) minus my rack. What the bag and the opponent's rack hold between them.
+ */
+export function unseen(v: GameView): { letter: string; count: number }[] {
+  const left = new Map(TILE_SETS[v.language].map((t) => [t.letter, t.count]));
+  const take = (letter: string) => {
+    const n = left.get(letter);
+    if (n !== undefined) left.set(letter, Math.max(0, n - 1));
+  };
+  for (const row of v.board) for (const t of row) if (t) take(t.blank ? '' : t.letter);
+  for (const t of v.rack) take(t.blank ? '' : t.letter);
+  return [...left].map(([letter, count]) => ({ letter, count }));
 }

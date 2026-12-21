@@ -2,7 +2,11 @@ import type { AppActions, AppState, DictKey } from '../app/types';
 import type { Language } from '../core/types';
 import { alphabet } from '../core/tiles';
 import { attr, h, icon, list, show, text } from './dom';
-import { entryNodes, mmss, nameOf, scoreRows, seats } from './format';
+import { entryNodes, nameOf, scoreRows, seats, unseen } from './format';
+import { canVibrate, fx, primeAudio } from './fx';
+import type { IconName } from './icons';
+import { animate, EASE_OUT, reduced } from './motion';
+import { createRules } from './rules';
 
 const DICTS: [DictKey, string][] = [
   ['en', 'EN'],
@@ -15,20 +19,183 @@ export interface SheetView {
   update(s: AppState): void;
 }
 
-function sheet(label: string, onClose: () => void, ...body: Node[]) {
+/** Exit fallback: 'hidden' is set on the exit's animationend, or after this long (no animations, a hidden page). */
+const EXIT_MS = 240;
+/** Swipe down: dismiss past this share of the sheet's height, or on a downward flick faster than FLICK px/ms. */
+const DISMISS_AT = 0.3;
+const FLICK = 0.5;
+const SPRING_MS = 220;
+/** Landscape shows a side sheet (the media query in style.css); it slides out right and has no swipe-down. */
+const side = typeof matchMedia === 'function' ? matchMedia('(min-aspect-ratio: 21/20)') : null;
+
+function sheet(label: string, onClose: () => void, ...body: (Node | null)[]) {
   const closeBtn = h('button', { class: 'ib dark', 'aria-label': 'Close', onclick: onClose }, icon('x'));
   const section = h('section', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': label }, h('div', { class: 'grab' }), ...body);
-  const el = h('div', { class: 'ov', hidden: true }, h('button', { class: 'scrim', tabindex: -1, 'aria-label': 'Close', onclick: onClose }), section);
+  const scrim = h('button', { class: 'scrim', tabindex: -1, 'aria-label': 'Close', onclick: onClose });
+  const el = h('div', { class: 'ov', hidden: true }, scrim, section);
   let opener: Element | null = null;
-  /** Shows or hides the sheet; returns true on the render that opens it. Focus goes back to the opener on close. */
-  const toggle = (open: boolean): boolean => {
-    if (open === !el.hidden) return false;
-    show(el, open);
-    if (open) opener = document.activeElement;
-    else if (opener instanceof HTMLElement && (el.contains(document.activeElement) || document.activeElement === document.body)) opener.focus();
-    return open;
+  let open = false;
+  /** The exit's fallback timer while the sheet slides away (0 when it is not leaving). */
+  let leaving = 0;
+
+  const clearDrag = () => {
+    section.style.translate = '';
+    scrim.style.opacity = '';
   };
-  return { el, closeBtn, toggle };
+  const stopExit = () => {
+    clearTimeout(leaving);
+    leaving = 0;
+    el.classList.remove('out');
+    el.inert = false;
+    clearDrag();
+  };
+  const finish = () => {
+    if (!leaving) return;
+    stopExit();
+    show(el, false);
+  };
+  section.addEventListener('animationend', (e) => {
+    if (e.target === section && (e.animationName === 'sheetDown' || e.animationName === 'sheetSide')) finish();
+  });
+
+  /**
+   * Shows or hides the sheet; returns true on the render that opens it. Closing slides it away (input passes through meanwhile)
+   * and gives focus back to the opener at once; reopening mid-exit cancels the exit.
+   */
+  const toggle = (next: boolean): boolean => {
+    if (next === open) return false;
+    open = next;
+    if (next) {
+      // Cancels an exit still running, and drops any drag offset left from a swipe the sheet closed under.
+      stopExit();
+      if (!el.contains(document.activeElement)) opener = document.activeElement;
+      show(el, true);
+      return true;
+    }
+    if (opener instanceof HTMLElement && (el.contains(document.activeElement) || document.activeElement === document.body)) opener.focus();
+    el.inert = true;
+    el.classList.add('out');
+    leaving = window.setTimeout(finish, EXIT_MS);
+    return false;
+  };
+
+  swipeToDismiss(section, scrim, onClose, () => open);
+  return { el, closeBtn, toggle, isOpen: () => open };
+}
+
+/**
+ * Drag the grabber or the header row down to dismiss: the sheet follows the finger (upward pull rubber-banded), the scrim fades
+ * with it; on release it closes past DISMISS_AT of its height or on a flick, otherwise it springs back. Only a sheet scrolled to
+ * the top starts a drag, so the score pad's own scroll never fights it.
+ */
+function swipeToDismiss(section: HTMLElement, scrim: HTMLElement, onClose: () => void, isOpen: () => boolean): void {
+  let swallowClick = false;
+  let spring: Animation[] = [];
+
+  section.addEventListener(
+    'click',
+    (e) => {
+      if (!swallowClick) return;
+      swallowClick = false;
+      e.stopPropagation();
+      e.preventDefault();
+    },
+    true
+  );
+  section.addEventListener('keydown', () => (swallowClick = false));
+
+  section.addEventListener('pointerdown', (down) => {
+    swallowClick = false;
+    if (!down.isPrimary || down.button !== 0 || side?.matches || section.scrollTop > 0 || !isOpen()) return;
+    const handle = down.target instanceof Element ? down.target.closest('.grab, .srow') : null;
+    if (!handle || handle.parentElement !== section) return;
+
+    const height = section.offsetHeight || 1;
+    let dragging = false;
+    let dy = 0;
+    // Recent samples for the release velocity.
+    let samples: { y: number; t: number }[] = [{ y: down.clientY, t: down.timeStamp }];
+
+    const detach = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+    };
+
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== down.pointerId) return;
+      // Closed some other way under the finger (Back, a new turn): the exit owns the sheet now, and a hidden sheet must not
+      // keep a drag offset for its next opening.
+      if (!isOpen()) {
+        detach();
+        swallowClick = dragging;
+        return;
+      }
+      const raw = e.clientY - down.clientY;
+      if (!dragging) {
+        if (Math.abs(raw) < 6) return;
+        dragging = true;
+        for (const a of spring) a.cancel();
+        spring = [];
+        try {
+          section.setPointerCapture(e.pointerId);
+        } catch {
+          // The pointer is already gone; the window listeners still see its end.
+        }
+      }
+      dy = raw < 0 ? raw * 0.2 : raw;
+      section.style.translate = `0 ${dy}px`;
+      scrim.style.opacity = String(Math.max(0, 1 - Math.max(0, dy) / height));
+      samples.push({ y: e.clientY, t: e.timeStamp });
+      samples = samples.filter((p) => e.timeStamp - p.t <= 100);
+    };
+
+    const end = (e: PointerEvent) => {
+      if (e.pointerId !== down.pointerId) return;
+      detach();
+      if (!dragging) return;
+      swallowClick = true;
+      // The sheet closed some other way meanwhile: its exit animation takes it from here.
+      if (!isOpen()) return;
+      const first = samples[0];
+      const dt = e.timeStamp - first.t;
+      const speed = dt > 0 ? (e.clientY - first.y) / dt : 0;
+      if (e.type === 'pointerup' && dy > 0 && (dy > height * DISMISS_AT || speed > FLICK)) {
+        // The store closes the sheet on the next frame; the exit slides on from where the finger let go.
+        onClose();
+        window.setTimeout(() => {
+          if (isOpen()) springBack();
+        }, 300);
+      } else springBack();
+    };
+
+    const springBack = () => {
+      const from = section.style.translate;
+      const fade = scrim.style.opacity;
+      section.style.translate = '';
+      scrim.style.opacity = '';
+      if (reduced() || !from) return;
+      const opts = { duration: SPRING_MS, easing: EASE_OUT };
+      spring = [
+        animate(section, [{ translate: from }, { translate: '0 0' }], opts),
+        fade ? animate(scrim, [{ opacity: fade }, { opacity: '1' }], opts) : null
+      ].filter((a): a is Animation => a !== null);
+    };
+
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+  });
+}
+
+/** A Menu row with a native switch (<input type=checkbox switch>, so iOS 18+ gives its own haptic on the tap). */
+function switchRow(name: IconName, label: string, onToggle: (on: boolean, input: HTMLInputElement) => void) {
+  const input = h('input', { type: 'checkbox', switch: true, role: 'switch', class: 'swi' });
+  // Where the browser draws switches itself (Safari 17.4+), keep its control and only tint it.
+  if ('switch' in input) input.classList.add('native');
+  input.addEventListener('click', () => onToggle(input.checked, input));
+  const row = h('label', { class: 'line swl' }, icon(name), h('span', {}, label), input);
+  return { row, input };
 }
 
 /** Plain-words connection line. */
@@ -60,7 +227,13 @@ export function createMenu(a: AppActions): SheetView {
   const padHead = h('tr');
   const padBody = h('tbody');
   const pad = h('table', { class: 'pad', 'aria-label': 'Score sheet' }, h('thead', {}, padHead), padBody);
-  const chips = h('div', { class: 'chips', 'aria-label': 'Game settings' });
+  const rules = createRules({ layout: 'session', tone: 'paper', onChange: () => {} });
+  // Sound on: unlock audio inside this very click (iOS needs the gesture) and play the preview.
+  const sound = switchRow('speaker', 'Sound', (on) => {
+    a.setPrefs({ sound: on });
+    if (on) primeAudio();
+  });
+  const vibration = canVibrate ? switchRow('vibrate', 'Vibration', (on) => a.setPrefs({ haptics: on })) : null;
   const leave = h('button', { class: 'line danger', onclick: () => a.leave() }, icon('door'), 'Leave game');
 
   const dictRow = h('dd');
@@ -83,7 +256,17 @@ export function createMenu(a: AppActions): SheetView {
     )
   );
 
-  const { el, closeBtn, toggle } = sheet('Menu', () => a.closeSheet(), closeRow, pad, chips, leave, adv);
+  const { el, closeBtn, toggle, isOpen } = sheet(
+    'Menu',
+    () => a.closeSheet(),
+    closeRow,
+    pad,
+    rules.el,
+    sound.row,
+    vibration?.row ?? null,
+    leave,
+    adv
+  );
   closeRow.append(closeBtn);
 
   function updateDicts(s: AppState): void {
@@ -146,7 +329,7 @@ export function createMenu(a: AppActions): SheetView {
     el,
     update(s) {
       const opening = toggle(s.ui.sheet === 'menu');
-      if (el.hidden) return;
+      if (!isOpen()) return;
       const inGame = s.screen === 'game' && !!s.view;
       if (opening) {
         adv.open = !inGame;
@@ -156,23 +339,14 @@ export function createMenu(a: AppActions): SheetView {
       connDot.className = `dot ${c.dot}`;
       text(connText, c.text);
 
+      const set = s.session?.settings;
       show(pad, inGame);
-      show(chips, inGame);
+      show(rules.el, inGame && !!set);
       show(leave, s.screen !== 'home');
-      if (inGame) {
-        updatePad(s);
-        const set = s.session?.settings;
-        const chipKey = set ? `${set.language}${set.ruVariant}${set.timer.enabled}${set.timer.seconds}${set.minWordLength}` : '';
-        list(chips, chipKey, () =>
-          set
-            ? [
-                h('span', { class: 'chip' }, icon('globe'), set.language.toUpperCase() + (set.language === 'ru' && set.ruVariant === 'strict' ? ' strict' : '')),
-                h('span', { class: 'chip' }, icon('timer'), set.timer.enabled ? mmss(set.timer.seconds * 1000) : 'off'),
-                h('span', { class: 'chip' }, icon('ruler'), `${set.minWordLength}+`)
-              ]
-            : []
-        );
-      }
+      if (inGame) updatePad(s);
+      if (inGame && set) rules.update(set, { edit: false });
+      if (sound.input.checked !== s.prefs.sound) sound.input.checked = s.prefs.sound;
+      if (vibration && vibration.input.checked !== s.prefs.haptics) vibration.input.checked = s.prefs.haptics;
 
       updateDicts(s);
       updateConnection(s);
@@ -185,11 +359,34 @@ export function createMenu(a: AppActions): SheetView {
 
 /** Unseen tiles: the tile set minus the board minus my rack, opened from the bag counter (ui.sheet 'bag'). */
 export function createUnseen(a: AppActions): SheetView {
-  const { el, toggle } = sheet('Unseen tiles', () => a.closeSheet());
+  const head = h('span', { class: 'conn' });
+  const row = h('div', { class: 'srow' }, head);
+  const grid = h('ul', { class: 'unseen', 'aria-label': 'Unseen tiles' });
+  const { el, closeBtn, toggle, isOpen } = sheet('Unseen tiles', () => a.closeSheet(), row, grid);
+  row.append(closeBtn);
+
   return {
     el,
     update(s) {
-      toggle(s.ui.sheet === 'bag');
+      const opening = toggle(s.ui.sheet === 'bag');
+      if (!isOpen()) return;
+      const v = s.view;
+      const tiles = v ? unseen(v) : [];
+      const opp = s.opponent && v ? (v.rackCounts[s.opponent] ?? 0) : null;
+      const bag = `${v?.bagCount ?? 0} in bag`;
+      text(head, opp === null ? bag : `${bag} · ${opp} with ${nameOf(s, s.opponent)}`);
+      list(grid, `${v?.language}:${tiles.map((t) => t.count).join()}`, () =>
+        tiles.map((t) =>
+          h(
+            'li',
+            { class: `lt${t.letter ? '' : ' bl'}${t.count ? '' : ' none'}` },
+            h('span', { 'aria-hidden': 'true' }, t.letter || '?'),
+            h('i', { 'aria-hidden': 'true' }, String(t.count)),
+            h('span', { class: 'vh' }, `${t.letter || 'Blank'}, ${t.count} left`)
+          )
+        )
+      );
+      if (opening) closeBtn.focus();
     }
   };
 }
@@ -198,10 +395,12 @@ export function createBlankPicker(a: AppActions): SheetView {
   const letters = h('div', { class: 'letters' });
   letters.addEventListener('click', (e) => {
     const b = e.target instanceof Element ? e.target.closest<HTMLElement>('.lt') : null;
-    if (b?.dataset.l) a.chooseBlank(b.dataset.l);
+    if (!b?.dataset.l) return;
+    fx('place');
+    a.chooseBlank(b.dataset.l);
   });
   const head = h('div', { class: 'srow' }, h('span', { class: 'bt', 'aria-hidden': 'true' }, h('span', { class: 'lt' }, '?'), icon('arrow')));
-  const { el, closeBtn, toggle } = sheet('Choose a letter for the blank tile', () => a.chooseBlank(null), head, letters);
+  const { el, closeBtn, toggle, isOpen } = sheet('Choose a letter for the blank tile', () => a.chooseBlank(null), head, letters);
   head.append(closeBtn);
   attr(closeBtn, 'aria-label', 'Cancel');
   let lang: Language | null = null;
@@ -210,7 +409,7 @@ export function createBlankPicker(a: AppActions): SheetView {
     el,
     update(s) {
       const opening = toggle(s.ui.sheet === 'blank');
-      if (el.hidden) return;
+      if (!isOpen()) return;
       const language = s.view?.language ?? s.prefs.language;
       if (language !== lang) {
         lang = language;

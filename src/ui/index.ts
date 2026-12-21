@@ -13,6 +13,7 @@ import { createPair } from './pair';
 import { createScanner } from './scanner';
 import { createBlankPicker, createMenu, createUnseen } from './sheets';
 import { createToasts } from './toasts';
+import { createWake } from './wake';
 
 export interface UiApp {
   getState(): AppState;
@@ -20,14 +21,151 @@ export interface UiApp {
   subscribe(fn: (s: AppState) => void): () => void;
 }
 
+/** Marks the history entry pushed while a sheet or the Join screen is open, so Back closes it instead of leaving the app. */
+const OVERLAY = 'scrabbleOverlay';
+const TURN_MARK = '● ';
+
+const twoPlayerTurn = (s: AppState) =>
+  (s.role === 'host' || s.role === 'client') && !!s.view && !s.view.ended && !!s.session?.started && s.view.currentPlayer === s.me;
+
 /** Renders AppState into `root` and turns user input into AppActions. */
 export function mountUi(root: HTMLElement, app: UiApp): void {
   installIcons();
-  const a = app.actions;
+  const raw = app.actions;
   let joinOpen = false;
 
+  // ---- back gesture: one history entry while an overlay is open ----
+  // The entry keeps the URL (and its #room hash) exactly. It is removed with history.back() only while it is still the current,
+  // untouched entry: env.showRoom's replaceState (state null) or a join link's new hash entry means the history moved on, and
+  // going back then could land on an older #room and make the hashchange handler join it again.
+  let entry = 0; // id of our entry while it is the current one
+  let entryHref = '';
+  let seq = 0;
+  let skipPops = 0; // pops caused by our own history.back()
+  let afterPop: (() => void) | null = null;
+  let afterPopTimer = 0;
+
+  const ourEntry = (st: unknown = history.state) =>
+    !!st && typeof st === 'object' && (st as Record<string, unknown>)[OVERLAY] !== undefined;
+  // A null state at the same URL is still our entry: env.showRoom(room) rewrites it in place when the URL already names that
+  // room (the Menu's Resync), and the entry before ours has that same URL, so going back from it is safe.
+  const isCurrent = () =>
+    !!entry &&
+    location.href === entryHref &&
+    (history.state === null || (ourEntry() && (history.state as Record<string, unknown>)[OVERLAY] === entry));
+  const overlayOpen = (s: AppState) => s.ui.sheet !== null || (s.screen === 'home' && joinOpen);
+
+  function back(): void {
+    skipPops++;
+    try {
+      history.back();
+    } catch {
+      skipPops--;
+    }
+  }
+
+  function syncHistory(s: AppState): void {
+    if (skipPops) return; // a back is on its way; the popstate handler syncs again when it lands
+    const open = overlayOpen(s);
+    if (open && !entry) {
+      try {
+        const id = ++seq;
+        history.pushState({ [OVERLAY]: id }, '', location.href);
+        entry = id;
+        entryHref = location.href;
+      } catch {
+        // history unavailable (sandboxed frame): Back keeps its default
+      }
+    } else if (!open && entry) {
+      const current = isCurrent();
+      entry = 0;
+      if (current) back();
+    }
+  }
+
+  /** Runs an action that leaves the screen (and may rewrite the URL) only after our entry is gone, so history stays clean. */
+  function afterBack(fn: () => void): void {
+    if (afterPop) {
+      afterPop = fn; // a second tap while the first waits: the latest wins
+      return;
+    }
+    if (isCurrent()) {
+      entry = 0;
+      back();
+    } else if (!skipPops) {
+      return fn();
+    }
+    // Our back is on its way (just started, or started by a sheet closing a moment ago): run once it has landed.
+    afterPop = fn;
+    afterPopTimer = window.setTimeout(() => {
+      // The pop never came: run it anyway.
+      skipPops = Math.max(0, skipPops - 1);
+      runAfterPop();
+    }, 400);
+  }
+
+  function runAfterPop(): void {
+    clearTimeout(afterPopTimer);
+    const fn = afterPop;
+    afterPop = null;
+    fn?.();
+  }
+
+  /** Closes the top overlay the way Escape does; the scanner first, then the sheet, then the Join screen. */
+  function closeTop(): void {
+    const s = app.getState();
+    if (scanner.isOpen()) scanner.close();
+    else if (s.ui.sheet === 'blank') raw.chooseBlank(null);
+    else if (s.ui.sheet === 'menu' || s.ui.sheet === 'bag') raw.closeSheet();
+    else if (s.ui.sheet === 'over') raw.dismissOver();
+    else if (s.screen === 'home' && joinOpen) {
+      joinOpen = false;
+      render(app.getState());
+    }
+  }
+
+  addEventListener('popstate', (e) => {
+    if (skipPops) {
+      skipPops--;
+      runAfterPop();
+      syncHistory(app.getState()); // something opened while the back was on its way
+      return;
+    }
+    if (entry) {
+      // Back (Android back, browser back, an edge swipe) took our entry off the top. A new URL means a join link arrived
+      // instead (a hash navigation); the hashchange handler owns that.
+      const href = entryHref;
+      entry = 0;
+      if (location.href !== href) return;
+      closeTop();
+      syncHistory(app.getState()); // still open (a scanner closed over the Join screen): a fresh entry
+      return;
+    }
+    // Forward onto an old overlay entry with nothing open: step back over it.
+    if (ourEntry(e.state) && !overlayOpen(app.getState())) back();
+  });
+  // A reload while a sheet was open restores our marker on the current entry: make it a plain entry again.
+  if (ourEntry()) {
+    try {
+      history.replaceState(null, '', location.href);
+    } catch {
+      // ignore
+    }
+  }
+
+  // Leaving actions wait for our entry to be popped first (see afterBack); everything else goes straight through.
+  const a: AppActions = {
+    ...raw,
+    startSolo: () => afterBack(() => raw.startSolo()),
+    host: (method) => afterBack(() => raw.host(method)),
+    join: (input) => afterBack(() => raw.join(input)),
+    resume: () => afterBack(() => raw.resume()),
+    leave: () => afterBack(() => raw.leave()),
+  };
+  const ui: UiApp = { getState: () => app.getState(), actions: a, subscribe: (fn) => app.subscribe(fn) };
+
   const scanner = createScanner();
-  const home = createHome(app, () => {
+  const home = createHome(ui, () => {
     joinOpen = true;
     render(app.getState());
   });
@@ -35,8 +173,8 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     joinOpen = false;
     render(app.getState());
   });
-  const pair = createPair(app, scanner);
-  const game = createGame(app);
+  const pair = createPair(ui, scanner);
+  const game = createGame(ui);
   const toasts = createToasts((id) => a.dismissToast(id));
   const menu = createMenu(a);
   const blank = createBlankPicker(a);
@@ -45,6 +183,7 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
   const reconnect = createReconnect(a);
   const over = createGameOver(a);
   const screens = { home, join, pair, game };
+  const wake = createWake(() => app.getState());
 
   root.replaceChildren(home.el, join.el, pair.el, game.el, ready.el, reconnect.el, over.el, menu.el, blank.el, unseen.el, scanner.el);
   for (const s of Object.values(screens)) s.el.hidden = true;
@@ -88,6 +227,9 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     blank.update(s);
     unseen.update(s);
 
+    syncHistory(s);
+    wake.sync();
+
     if (!raf) raf = requestAnimationFrame(frame);
   }
 
@@ -101,6 +243,51 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     else if (s.local.exchange.active) a.toggleExchange();
     else if (s.local.selected) a.selectTile(null);
   });
+
+  // ---- your-turn cue in a hidden tab ----
+  // The store renders on requestAnimationFrame, which stops while the page is hidden, so this polls the state instead.
+  let poll = 0;
+  let wasMine = false;
+  let cued = false;
+  const badge = navigator as Navigator & { setAppBadge?: (n?: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
+  const setBadge = (on: boolean) => {
+    try {
+      void (on ? badge.setAppBadge?.(1) : badge.clearAppBadge?.())?.catch(() => undefined);
+    } catch {
+      // not an installed app
+    }
+  };
+  function cueTurn(): void {
+    if (cued) return;
+    cued = true;
+    if (!document.title.startsWith(TURN_MARK)) document.title = TURN_MARK + document.title;
+    setBadge(true);
+  }
+  function clearTurnCue(): void {
+    if (!cued) return;
+    cued = false;
+    if (document.title.startsWith(TURN_MARK)) document.title = document.title.slice(TURN_MARK.length);
+    setBadge(false);
+  }
+  // The system may end a backgrounded app with the badge still set: a fresh launch clears it.
+  setBadge(false);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      wasMine = twoPlayerTurn(app.getState());
+      poll ||= window.setInterval(() => {
+        const mine = twoPlayerTurn(app.getState());
+        if (mine && !wasMine) cueTurn();
+        wasMine = mine;
+      }, 1000);
+    } else {
+      clearInterval(poll);
+      poll = 0;
+      clearTurnCue();
+    }
+  });
+
+  // iOS applies :active styles only to pages that listen for touches.
+  document.addEventListener('touchstart', () => undefined, { passive: true });
 
   app.subscribe(render);
   render(app.getState());
