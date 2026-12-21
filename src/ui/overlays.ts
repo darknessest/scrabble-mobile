@@ -1,9 +1,10 @@
-import type { AppActions, AppState, DictKey, SessionSettings } from '../app/types';
+import { NAME_MAX } from '../app/types';
+import type { AppActions, AppState, DictKey, ShownRules } from '../app/types';
 import type { EndReason, PlayerId } from '../core/types';
 import { dictKeyFor } from '../dict/dictionary';
 import { attr, h, icon, list, setIcon, show, text } from './dom';
 import type { UiEvent } from './events';
-import { mmss, nameOf, points, seats } from './format';
+import { mmss, nameOf, num, points, seats } from './format';
 import { fx } from './fx';
 import { countTo, once, reduced } from './motion';
 import { createRules } from './rules';
@@ -48,7 +49,7 @@ export function createReady(a: AppActions): OverlayView & { tick(s: AppState, no
   const myName = h('input', {
     class: 'nm',
     'aria-label': 'Your name',
-    maxlength: 16,
+    maxlength: NAME_MAX,
     autocomplete: 'nickname',
     autocapitalize: 'words',
     spellcheck: 'false',
@@ -73,7 +74,7 @@ export function createReady(a: AppActions): OverlayView & { tick(s: AppState, no
   // Set while the host's dictionary download failed: the button retries it instead.
   let retry: DictKey | null = null;
   // The session rev and rules the rules line last showed: Ready consents to those rules, not to a state not yet on screen.
-  let shownRules: { rev: number; settings: SessionSettings } | undefined;
+  let shownRules: ShownRules | undefined;
   const readyBtn = h('button', { class: 'play', onclick: () => (retry ? a.downloadDict(retry) : a.ready(shownRules)) }, readyIcon, readyLabel);
   const leave = h('button', { class: 'ib flat back', 'aria-label': 'Leave', onclick: () => a.leave() }, icon('back'));
   const { el } = stage('Get ready', 'dialog', h('div', { class: 'gate' }, p0.el, ring, p1.el), rules.el, readyBtn, status);
@@ -212,7 +213,13 @@ interface ScoreTick {
  * Game over: crown, winner, final scores (ticking from the pre-adjustment totals), a few stats, the rules for the next game
  * (the host or the solo player edits them, the guest reads them), Rematch / Play again and View board.
  */
-export function createGameOver(a: AppActions): OverlayView {
+export function createGameOver(a: AppActions): OverlayView & {
+  /**
+   * What a Rematch from outside the stage may agree to: the session's current rules, once the rules line here has shown them.
+   * Undefined when it has not, or when they changed since: then only the stage can ask.
+   */
+  rematchRules(s: AppState): ShownRules | undefined;
+} {
   const crown = h('span', { class: 'crownw' }, icon('crown', 'ico crown'));
   const winner = h('div', { class: 'winner' });
   const reason = h('div', { class: 'sub' });
@@ -223,7 +230,15 @@ export function createGameOver(a: AppActions): OverlayView {
   // Set while the authority's dictionary for the next game failed to download: the button retries it instead.
   let retry: DictKey | null = null;
   // The session rev and rules the rules line last showed: Rematch consents to those rules, not to a state not yet on screen.
-  let shownRules: { rev: number; settings: SessionSettings } | undefined;
+  let shownRules: ShownRules | undefined;
+  let shownFor = '';
+  function rematchRules(s: AppState): ShownRules | undefined {
+    const session = s.session;
+    if (!session || !s.view?.ended || !shownRules || shownFor !== session.id) return undefined;
+    // Every commit raises the rev (the other player's own Rematch too): equal rules are what counts.
+    if (JSON.stringify(shownRules.settings) !== JSON.stringify(session.settings)) return undefined;
+    return { rev: session.rev, settings: session.settings };
+  }
   const rematch = h('button', { class: 'play', onclick: () => (retry ? a.downloadDict(retry) : a.rematch(shownRules)) }, icon('again'), rematchLabel);
   const { el, section } = stage(
     'Game over',
@@ -250,7 +265,7 @@ export function createGameOver(a: AppActions): OverlayView {
   function stopTicks() {
     for (const stop of stops) stop();
     // A count cut short (the stage closed, the scores rebuilt) shows the final numbers, not where it stopped.
-    if (ticking) for (const t of scoreTicks) t.el.textContent = String(t.to);
+    if (ticking) for (const t of scoreTicks) t.el.textContent = num(t.to);
     stops = [];
     ticking = false;
   }
@@ -262,7 +277,7 @@ export function createGameOver(a: AppActions): OverlayView {
     if (!moving.length || reduced()) return;
     ticking = true;
     for (const t of moving) {
-      t.el.textContent = String(t.from);
+      t.el.textContent = num(t.from);
       if (t.adj) once(t.adj, 'in', 1000);
     }
     let left = moving.length;
@@ -280,7 +295,10 @@ export function createGameOver(a: AppActions): OverlayView {
 
   return {
     el,
+    rematchRules,
     update(s) {
+      // Rules changed while the stage was closed are not the ones that were shown, even if they change back.
+      if (!rematchRules(s)) shownRules = undefined;
       const v = s.view;
       const end = v?.ended;
       const visible = !!end && s.ui.sheet === 'over';
@@ -298,7 +316,7 @@ export function createGameOver(a: AppActions): OverlayView {
       const final = (id: PlayerId) => end.finalScores[id] ?? 0;
       show(crown, !draw);
       text(reason, END_REASON[end.reason]);
-      attr(section, 'aria-label', `Game over. ${cols.map((id) => `${nameOf(s, id)} ${final(id)}`).join(', ')}`);
+      attr(section, 'aria-label', `Game over. ${cols.map((id) => `${nameOf(s, id)} ${num(final(id))}`).join(', ')}`);
 
       list(finals, JSON.stringify([end, cols, cols.map((id) => nameOf(s, id))]), () => {
         stopTicks();
@@ -306,13 +324,13 @@ export function createGameOver(a: AppActions): OverlayView {
         if (solo) return [];
         return cols.map((id) => {
           const adj = end.adjustments[id] ?? 0;
-          const score = h('b', {}, String(final(id)));
-          const note = adj ? h('small', {}, adj > 0 ? `+${adj}` : `−${-adj}`) : null;
+          const score = h('b', {}, num(final(id)));
+          const note = adj ? h('small', {}, num(adj, true)) : null;
           scoreTicks.push({ el: score, from: final(id) - adj, to: final(id), adj: note });
           return h('div', { class: `fp${end.winners.includes(id) && !draw ? ' win' : ''}` }, h('span', {}, nameOf(s, id)), score, note);
         });
       });
-      if (!ticking) text(winner, solo ? String(final(cols[0])) : draw ? 'Draw' : nameOf(s, end.winners[0] ?? null));
+      if (!ticking) text(winner, solo ? num(final(cols[0])) : draw ? 'Draw' : nameOf(s, end.winners[0] ?? null));
 
       const moves = v.history.flatMap((e) => (e.type === 'move' ? [e] : []));
       const best = moves.reduce<(typeof moves)[number] | null>((m, e) => (!m || e.score > m.score ? e : m), null);
@@ -323,7 +341,7 @@ export function createGameOver(a: AppActions): OverlayView {
       list(stats, `${v.sessionId}:${v.history.length}`, () =>
         [
           best
-            ? h('li', { 'aria-label': `Best word ${best.words[0]}, ${points(best.score)}` }, icon('star'), h('b', {}, best.words[0] ?? ''), String(best.score))
+            ? h('li', { 'aria-label': `Best word ${best.words[0]}, ${points(best.score)}` }, icon('star'), h('b', {}, best.words[0] ?? ''), num(best.score))
             : null,
           bingos ? h('li', { 'aria-label': `${bingos} bingo${bingos === 1 ? '' : 's'}` }, bingos === 1 ? 'Bingo' : 'Bingos', h('b', {}, String(bingos))) : null,
           duration > 0 ? h('li', { 'aria-label': `Game time ${mmss(duration)}` }, icon('timer'), mmss(duration)) : null,
@@ -340,6 +358,7 @@ export function createGameOver(a: AppActions): OverlayView {
         rules.update(session.settings, { edit: authority, dict: d && (authority || dictState === 'downloading') ? d.dict : undefined, key: session.id });
       }
       shownRules = session ? { rev: session.rev, settings: session.settings } : undefined;
+      shownFor = session?.id ?? '';
 
       const mine = !!(s.me && session?.rematch[s.me]);
       const theirs = !!(s.opponent && session?.rematch[s.opponent]);

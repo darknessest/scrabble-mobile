@@ -1,4 +1,4 @@
-/* chrome: table chrome polish (docs/design/ux-polish.md): HUD, dock, sheets, toasts, pairing, press feel, screen entrances.
+/* chrome: table chrome polish (docs/design/ux-polish.md): press feel, HUD, dock. The rest is in sheets.css.
    Transform/opacity only, on the individual translate / scale properties so the existing transforms keep working. Nothing here
    changes a box's size, so --bs and the no-scroll game grid stay as they are in all four arrangements. Under reduced motion the
    global rule in style.css shortens every animation to 1 ms; the overrides at the end keep the two information-bearing ones. */
@@ -61,65 +61,6 @@
   .play.armed > span:not(.pts) { white-space: normal; text-align: center; }
   .play.armed::after { bottom: 5px; }
 }
-
-/* ---- sheets: exit, and the grabber / header row as a drag handle ---- */
-.ov.out { pointer-events: none; }
-.ov.out .sheet { animation: sheetDown 180ms var(--ease-in, cubic-bezier(0.4, 0, 1, 1)) forwards; }
-.ov.out .scrim { animation: scrimOut 150ms var(--ease-in, cubic-bezier(0.4, 0, 1, 1)) forwards; }
-@keyframes sheetDown { to { translate: 0 100%; } }
-@keyframes sheetSide { to { translate: 100% 0; } }
-@keyframes scrimOut { to { opacity: 0; } }
-@media (min-aspect-ratio: 21/20) {
-  .ov.out .sheet { animation-name: sheetSide; }
-}
-.sheet > .grab, .sheet > .srow { touch-action: none; -webkit-user-select: none; user-select: none; }
-.sheet > .grab { position: relative; }
-.sheet > .grab::before { content: ''; position: absolute; inset: -12px -40px; }
-
-/* unseen tiles: the blank picker's grid, each tile with what is left of it */
-.unseen { list-style: none; margin: 0; display: grid; grid-template-columns: repeat(7, minmax(44px, 1fr)); gap: 6px; padding: 4px 0 6px; }
-.unseen .lt { position: relative; }
-.unseen .lt i {
-  position: absolute; right: 4px; bottom: 4px; font-style: normal; font-size: 11px; font-weight: 700; line-height: 1;
-  color: var(--paper-2); font-variant-numeric: tabular-nums;
-}
-.unseen .lt.bl > span[aria-hidden] { color: var(--blank-ink); }
-.unseen .lt.none { opacity: 0.3; }
-
-/* The Menu's read-only rules line sits where the settings chips were, with their spacing above the switch rows. */
-.sheet > .rules { margin: 0 0 6px; }
-
-/* Menu switches: real checkboxes; drawn like .sw where the browser has no switch control of its own */
-.swl { cursor: pointer; }
-.swl > span { flex: 1; }
-.swi { flex: none; margin: 0 2px 0 0; accent-color: var(--gold); cursor: pointer; }
-.swi:not(.native) {
-  -webkit-appearance: none; appearance: none; width: 52px; height: 32px; border-radius: 99px;
-  background: radial-gradient(circle closest-side, #fff calc(100% - 1px), transparent) 3px 3px / 26px 26px no-repeat, rgba(42, 29, 16, 0.2);
-  transition: background-position 0.2s var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 0.2s;
-}
-.swi:not(.native):checked { background-position: 23px 3px; background-color: var(--gold); }
-.swi:focus-visible { outline-offset: 3px; border-radius: 99px; }
-/* A switch the system holds off (Score flight under reduced motion): locked, with the reason in a muted line under its label. */
-.swl.off, .swi:disabled { cursor: default; }
-.swi:not(.native):disabled { opacity: 0.45; }
-.swn { display: block; margin-top: 1px; font-size: 13px; font-weight: 500; line-height: 1.25; color: var(--paper-2); }
-
-/* ---- toasts ---- */
-.toast.out { pointer-events: none; animation: toastOut 160ms var(--ease-in, cubic-bezier(0.4, 0, 1, 1)) forwards; }
-@keyframes toastOut { to { opacity: 0; translate: 0 -6px; } }
-
-/* ---- pairing ---- */
-.qr img.in { animation: qrIn 240ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)); }
-@keyframes qrIn { from { opacity: 0; } }
-.code .tiles > .deal { animation: codeDeal 220ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)) backwards; animation-delay: calc(var(--i, 0) * 40ms); }
-@keyframes codeDeal { from { opacity: 0; translate: 0 8px; } }
-
-/* ---- screen entrances: flow screens fade and rise; the game only fades (its fixed drag layer needs an untransformed ancestor) ---- */
-.flow { animation: flowIn 240ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)); }
-@keyframes flowIn { from { opacity: 0; translate: 0 8px; } }
-.game { animation: gameIn 240ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)); }
-@keyframes gameIn { from { opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
   .play:not(:disabled):not(.off):active, .dock .ib:not(:disabled):active, .hud .bag:not(:disabled):active,

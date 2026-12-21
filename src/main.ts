@@ -3,6 +3,7 @@ import { createApp } from './app/store';
 import { dictStatus, ensureDict } from './dict/dictionary';
 import { createManualClient, createManualHost, createRelayLink } from './net/peer';
 import { joinUrl, newRoomCode, normalizeRoomCode, relayToken, roomFromLocation } from './net/room';
+import { decodeSdp } from './net/sdpCodec';
 import { applyUpdate, registerServiceWorker } from './platform/sw';
 import { clearSnapshot, loadSnapshot, saveSnapshot } from './storage/persist';
 import { mountUi } from './ui/index';
@@ -28,6 +29,13 @@ const app = createApp({
     manualClient: (offerCode, log) => createManualClient(offerCode, { log }),
     newRoomCode,
     normalizeRoomCode,
+    codeType(text) {
+      try {
+        return decodeSdp(text).type === 'answer' ? 'answer' : 'offer';
+      } catch {
+        return null;
+      }
+    },
     joinUrl,
     roomFromLocation,
   },

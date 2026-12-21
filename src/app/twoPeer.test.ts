@@ -99,6 +99,7 @@ function device(clock: ReturnType<typeof manualClock>, relay: ReturnType<typeof 
       manualClient: () => Promise.reject(new Error('unused')),
       newRoomCode: () => 'K7Q-XM2',
       normalizeRoomCode: (s) => (/^[A-Z0-9]{3}-[A-Z0-9]{3}$/.test(s) ? s : null),
+      codeType: () => null,
       joinUrl: (r) => `https://example.test/#room=${r}`,
       roomFromLocation: () => null,
     },

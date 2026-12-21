@@ -1,6 +1,8 @@
 // Motion helpers shared by the views. Durations come from T, so sound (fx) can schedule clacks on the same grid.
 // Everything here animates transform/opacity only and degrades to "show the end state" when WAAPI or motion is unavailable.
 
+import { num } from './format';
+
 export const T = {
   fast: 120,
   med: 200,
@@ -142,12 +144,12 @@ export function fromRect(el: HTMLElement, from: DOMRect, opts: { duration?: numb
 }
 
 /**
- * Counts `el`'s text from `from` to `to` with an ease-out cubic. Returns a cancel function that leaves the current number shown;
+ * Counts the score in `el` from `from` to `to` with an ease-out cubic. Returns a cancel function that leaves the current number shown;
  * the caller decides the final text. Under reduced motion it writes `to` at once.
  */
 export function countTo(el: Element, from: number, to: number, ms = 380, onDone?: () => void): () => void {
   if (reduced() || from === to || ms <= 0) {
-    el.textContent = String(to);
+    el.textContent = num(to);
     onDone?.();
     return () => undefined;
   }
@@ -156,7 +158,7 @@ export function countTo(el: Element, from: number, to: number, ms = 380, onDone?
     // Started from an animation event, the first frame's timestamp can precede `start` (it is the frame's own start time).
     const p = Math.min(1, Math.max(0, (now - start) / ms));
     const eased = 1 - (1 - p) ** 3;
-    el.textContent = String(Math.round(from + (to - from) * eased));
+    el.textContent = num(Math.round(from + (to - from) * eased));
     if (p < 1) raf = requestAnimationFrame(step);
     else onDone?.();
   });

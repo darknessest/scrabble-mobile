@@ -1,7 +1,10 @@
 import './style.css';
+import './flow.css';
 import './tiles.css';
 import './lobby.css';
 import './chrome.css';
+import './sheets.css';
+import './contrast.css';
 import type { AppActions, AppState } from '../app/types';
 import { diffEvents } from './events';
 import { handle as fxHandle, setFx } from './fx';
@@ -219,7 +222,7 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     startSolo: () => afterBack(() => raw.startSolo()),
     host: (method) => afterBack(() => raw.host(method)),
     join: (input) => afterBack(() => raw.join(input)),
-    resume: () => afterBack(() => raw.resume()),
+    resume: (kind) => afterBack(() => raw.resume(kind)),
     leave: () => afterBack(() => raw.leave()),
   };
   const ui: UiApp = { getState: () => app.getState(), actions: a, subscribe: (fn) => app.subscribe(fn) };
@@ -234,7 +237,7 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     render(app.getState());
   });
   const pair = createPair(ui, scanner);
-  const game = createGame(ui);
+  const game = createGame({ ...ui, rematchRules: (s) => over.rematchRules(s) });
   const toasts = createToasts((id) => a.dismissToast(id));
   const menu = createMenu(a);
   const blank = createBlankPicker(a);
@@ -304,8 +307,7 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     else if (s.ui.sheet === 'blank') a.chooseBlank(null);
     else if (s.ui.sheet === 'menu' || s.ui.sheet === 'bag') a.closeSheet();
     else if (s.ui.sheet === 'over') a.dismissOver();
-    else if (s.local.exchange.active) a.toggleExchange();
-    else if (s.local.selected) a.selectTile(null);
+    else if (s.screen === 'game') game.escape();
   });
 
   // ---- your-turn cue in a hidden tab ----

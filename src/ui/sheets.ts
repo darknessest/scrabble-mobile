@@ -2,7 +2,7 @@ import type { AppActions, AppState, DictKey } from '../app/types';
 import type { Language } from '../core/types';
 import { alphabet } from '../core/tiles';
 import { attr, h, icon, list, show, text } from './dom';
-import { entryNodes, nameOf, scoreRows, seats, unseen } from './format';
+import { entryNodes, nameOf, num, scoreRows, seats, unseen } from './format';
 import { canVibrate, fx, primeAudio } from './fx';
 import type { IconName } from './icons';
 import { animate, EASE_OUT, reduced, watchReduced } from './motion';
@@ -336,7 +336,7 @@ export function createMenu(a: AppActions): SheetView {
     const cols = seats(s);
     list(padHead, `${cols.map((id) => `${nameOf(s, id)}${v?.scores[id] ?? 0}`).join()}`, () => [
       h('th', { class: 'n', scope: 'col' }, h('span', { class: 'vh' }, 'Turn')),
-      ...cols.map((id) => h('th', { scope: 'col' }, nameOf(s, id), h('b', {}, String(v?.scores[id] ?? 0))))
+      ...cols.map((id) => h('th', { scope: 'col' }, nameOf(s, id), h('b', {}, num(v?.scores[id] ?? 0))))
     ]);
     const rows = v ? scoreRows(v.history, cols) : [];
     const latest = v?.history.at(-1) ?? null;

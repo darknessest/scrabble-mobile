@@ -12,7 +12,8 @@ import type { AppDeps, Dictionary, Link } from './deps';
 import { ERROR_TEXT, errorText } from './errors';
 import { moveItem, reconcileOrder, sanitizeDraft, toDraft, toPlacement } from './local';
 import { loadPrefs, savePrefs, sanitizePrefs, sanitizeSettings } from './prefs';
-import type { AppActions, AppState, DictKey, LinkStatus, PairState, Toast } from './types';
+import { NAME_MAX } from './types';
+import type { AppActions, AppState, DictKey, LinkStatus, PairState, SavedGame, Toast } from './types';
 
 const TOAST_MS = 3500;
 const PERSIST_MS = 150;
@@ -20,7 +21,6 @@ const DRAFT_MS = 120;
 const TICK_MS = 250;
 const COUNTDOWN_MS = 3000;
 const LOG_LINES = 200;
-const NAME_MAX = 20;
 const REMOTE_ACTIONS = new Set(['move', 'pass', 'exchange']);
 
 export interface App {
@@ -36,6 +36,7 @@ const emptyLocal = (rackOrder: string[] = [], rejects = 0): AppState['local'] =>
   selected: null,
   placements: [],
   evaluation: null,
+  unchecked: false,
   exchange: { active: false, tileIds: [] },
   awaitingHost: false,
   rejects,
@@ -82,10 +83,16 @@ const isSettings = (x: unknown): x is SessionSettings => {
   );
 };
 
-function savedSummary(snap: Snapshot | null): AppState['saved'] {
-  const g = snap && (snap.game ?? snap.view);
-  if (!snap || !g || g.ended) return { exists: false, summary: null };
-  return { exists: true, summary: g.players.map((p) => `${snap.session.names[p] ?? p} ${g.scores[p] ?? 0}`).join(' · ') };
+type SavedKind = keyof AppState['saved'];
+const savedKind = (snap: Snapshot): SavedKind => (snap.role === 'solo' ? 'solo' : 'friend');
+
+function savedGame(snap: Snapshot): SavedGame | null {
+  const g = snap.game ?? snap.view;
+  if (!g || g.ended) return null;
+  const mineFirst = [...g.players].sort((a, b) => Number(b === snap.me) - Number(a === snap.me));
+  // The view writes a negative score with a real minus sign too (num in ui/format.ts).
+  const summary = mineFirst.map((p) => `${snap.session.names[p] ?? p} ${String(g.scores[p] ?? 0).replace('-', '−')}`).join(' · ');
+  return { summary, moves: g.moveNumber, ended: false, savedAt: snap.savedAt };
 }
 
 export function createApp(deps: AppDeps): App {
@@ -101,11 +108,14 @@ export function createApp(deps: AppDeps): App {
     view: null,
     local: emptyLocal(),
     remoteDraft: null,
-    clock: { turnEndsAt: null, startsAt: null },
+    clock: { turnEndsAt: null, startsAt: null, heldMs: null },
     link: { status: 'idle', detail: null },
+    gone: false,
     pair: idlePair(!!deps.net.relay && online),
     dicts: { en: { state: 'unknown' }, ru: { state: 'unknown' }, 'ru-strict': { state: 'unknown' } },
-    saved: { exists: false, summary: null },
+    saved: { solo: null, friend: null },
+    best: {},
+    newBest: null,
     ui: { sheet: null, blankFor: null, overDismissed: false, toasts: [] },
     diag: { log: [], version: deps.version, updateReady: false, online },
     prefs: loadPrefs(deps.prefs),
@@ -120,8 +130,7 @@ export function createApp(deps: AppDeps): App {
   let linkGen = 0; // callbacks from a replaced link are ignored
   let acceptManualAnswer: ((code: string) => Promise<void>) | null = null;
   let room: string | null = null;
-  let pausedTurnMs: number | null = null; // host: turn time left while the client is away
-  let saved: Snapshot | null = null; // resumable snapshot shown on home
+  let saved: Snapshot | null = null; // resumable snapshot shown on home (one storage slot, so one kind at a time)
   let armedFor = '';
   // Host: session rev of the last rules change. A ready or rematch the guest sent for an older rev consented to rules that
   // have since changed, so it is ignored. Not persisted: after a reload every rev counts (the ready flags are cleared anyway).
@@ -219,8 +228,7 @@ export function createApp(deps: AppDeps): App {
   /** Authority: runs the turn clock with `ms` left, or holds it while a host has no client connected. */
   function runTurnClock(ms: number | null) {
     const hold = ms !== null && state.role === 'host' && state.link.status !== 'connected';
-    pausedTurnMs = hold ? ms : null;
-    setClock({ turnEndsAt: ms === null || hold ? null : clock.now() + ms });
+    setClock({ turnEndsAt: ms === null || hold ? null : clock.now() + ms, heldMs: hold ? ms : null });
   }
 
   function armTurn() {
@@ -269,7 +277,7 @@ export function createApp(deps: AppDeps): App {
       view: role === 'client' ? state.view : null,
       // A host that switched to Same Wi-Fi keeps the room code for switching back, but resumes the method in use.
       room: state.pair.method === 'relay' ? room : null,
-      turnMsLeft: state.clock.turnEndsAt === null ? pausedTurnMs : Math.max(0, state.clock.turnEndsAt - now),
+      turnMsLeft: state.clock.turnEndsAt === null ? state.clock.heldMs : Math.max(0, state.clock.turnEndsAt - now),
     };
   }
 
@@ -294,7 +302,7 @@ export function createApp(deps: AppDeps): App {
         setDict(key, { state: 'ready', words: list.size });
         if (key !== wordsKey) return;
         words = list;
-        setLocal({ evaluation: evaluateLocal() });
+        judgeLocal();
         if (readyOnLoad === key && state.me) {
           readyOnLoad = null;
           markReady(state.me);
@@ -341,6 +349,15 @@ export function createApp(deps: AppDeps): App {
     return evaluate(v.board, resolved.tiles, words, v.rules);
   }
 
+  /** Re-judges the placements after they, the board, the turn or the dictionary changed. */
+  function judgeLocal() {
+    const evaluation = evaluateLocal();
+    setLocal({ evaluation, unchecked: !!evaluation?.ok && !words });
+  }
+
+  /** A move error in words, with the state of this device's session dictionary. */
+  const moveError = (error: MoveError, word?: string) => errorText(error, word, wordsKey ? state.dicts[wordsKey].state : undefined);
+
   /** Shows a new view. The local draft survives while the game and move number stay the same. */
   function showView(view: GameView) {
     const prev = state.view;
@@ -364,7 +381,7 @@ export function createApp(deps: AppDeps): App {
       timeoutShownFor = timeoutKey;
       toast(timedOut.player === state.me ? "Time's up: turn passed" : `${nameOf(timedOut.player)} ran out of time`);
     }
-    setLocal({ evaluation: evaluateLocal() });
+    judgeLocal();
   }
 
   // ---- authority ----
@@ -487,6 +504,7 @@ export function createApp(deps: AppDeps): App {
 
   function attach(next: Link) {
     link = next;
+    set({ gone: false });
     const gen = linkGen;
     next.onStatus((status, detail) => {
       if (gen === linkGen) onLinkStatus(status, detail);
@@ -516,10 +534,11 @@ export function createApp(deps: AppDeps): App {
     if (status === was && detail === state.link.detail) return;
     set({ link: { status, detail } });
     if (status === 'connected') {
+      set({ gone: false });
       if (state.role === 'client') return sendHello();
       setPair({ awaitingAnswer: false, error: null });
       set({ screen: 'game' });
-      if (pausedTurnMs !== null) runTurnClock(pausedTurnMs);
+      if (state.clock.heldMs !== null) runTurnClock(state.clock.heldMs);
       return commit();
     }
     if (was === 'connected') {
@@ -629,7 +648,7 @@ export function createApp(deps: AppDeps): App {
         set({
           session: msg.session,
           screen: 'game',
-          clock: { turnEndsAt: turnMsLeft === null ? null : now + turnMsLeft, startsAt: startMsLeft === null ? null : now + startMsLeft },
+          clock: { turnEndsAt: turnMsLeft === null ? null : now + turnMsLeft, startsAt: startMsLeft === null ? null : now + startMsLeft, heldMs: null },
         });
         showView(msg.view);
         ensureSessionDict(msg.session.settings);
@@ -682,7 +701,7 @@ export function createApp(deps: AppDeps): App {
   // ---- local interaction ----
 
   function placementsChanged() {
-    setLocal({ evaluation: evaluateLocal() });
+    judgeLocal();
     if (!state.opponent || !myTurn()) return;
     if (draftTimer !== null) clock.clearTimeout(draftTimer);
     draftTimer = clock.setTimeout(() => {
@@ -703,7 +722,14 @@ export function createApp(deps: AppDeps): App {
     }
     const result = act(state.me, action);
     // A changed move number means the turn timed out; the timeout toast says so.
-    if (!result.ok && state.view?.moveNumber === v.moveNumber) toast(errorText(result.error, result.word), 'bad');
+    if (!result.ok && state.view?.moveNumber === v.moveNumber) toast(moveError(result.error, result.word), 'bad');
+  }
+
+  /** Offers `snap` on Home when it holds a game that can go on. */
+  function showSaved(snap: Snapshot | null) {
+    const entry = snap && savedGame(snap);
+    saved = entry ? snap : null;
+    set({ saved: { solo: null, friend: null, ...(saved && { [savedKind(saved)]: entry }) } });
   }
 
   /** Drops the session (link, timers, game) and returns the snapshot it saved on the way out. */
@@ -717,7 +743,6 @@ export function createApp(deps: AppDeps): App {
     words = null;
     wordsKey = null;
     room = null;
-    pausedTurnMs = null;
     rulesRev = 0;
     readyOnLoad = rematchOnLoad = null;
     armedFor = overShownFor = timeoutShownFor = '';
@@ -729,8 +754,10 @@ export function createApp(deps: AppDeps): App {
       view: null,
       local: emptyLocal(),
       remoteDraft: null,
-      clock: { turnEndsAt: null, startsAt: null },
+      clock: { turnEndsAt: null, startsAt: null, heldMs: null },
       link: { status: 'idle', detail: null },
+      gone: false,
+      newBest: null,
       pair: idlePair(relayAvailable()),
       ui: { ...state.ui, sheet: null, blankFor: null, overDismissed: false },
     });
@@ -799,9 +826,18 @@ export function createApp(deps: AppDeps): App {
       }
     },
 
-    resume() {
+    accepts(input) {
+      const text = input.trim();
+      return deps.net.normalizeRoomCode(text) ? 'room' : deps.net.codeType(text);
+    },
+
+    showInvite() {
+      if (state.role === 'host' && state.session && !state.session.started) set({ screen: 'pair' });
+    },
+
+    resume(kind) {
       const snap = saved;
-      if (!snap) return;
+      if (!snap || savedKind(snap) !== kind) return;
       endSession();
       const { role, me, session } = snap;
       room = snap.room;
@@ -831,16 +867,16 @@ export function createApp(deps: AppDeps): App {
       if (state.pair.method === 'manual') set({ screen: 'pair' });
     },
 
-    discardSaved() {
-      saved = null;
+    discardSaved(kind) {
+      if (saved && savedKind(saved) !== kind) return;
+      showSaved(null);
       deps.storage.clear().catch((e) => log(`clear failed: ${describe(e)}`));
-      set({ saved: { exists: false, summary: null } });
     },
 
     leave() {
       const snap = endSession();
-      if (snap) saved = savedSummary(snap).exists ? snap : null;
-      set({ screen: 'home', saved: savedSummary(saved) });
+      set({ screen: 'home' });
+      if (snap) showSaved(snap);
     },
 
     selectTile(tileId) {
@@ -904,11 +940,12 @@ export function createApp(deps: AppDeps): App {
       if (!placements.length) return toast(ERROR_TEXT.no_tiles);
       // The host is authoritative on words (its dictionary may differ from a stale local one), so a client sends anyway.
       const hostDecides = (e: MoveError) => state.role === 'client' && (e === 'invalid_word' || e === 'no_dictionary');
-      if (evaluation && !evaluation.ok && !hostDecides(evaluation.error)) return toast(errorText(evaluation.error, evaluation.word), 'bad');
+      if (evaluation && !evaluation.ok && !hostDecides(evaluation.error)) return toast(moveError(evaluation.error, evaluation.word), 'bad');
       submit({ type: 'move', placements: placements.map(toPlacement) });
     },
 
-    pass() {
+    pass(moveNumber) {
+      if (moveNumber !== undefined && moveNumber !== state.view?.moveNumber) return;
       submit({ type: 'pass' });
     },
 
@@ -1056,9 +1093,7 @@ export function createApp(deps: AppDeps): App {
   );
   deps.storage.load().then(
     (snap) => {
-      if (saved || !savedSummary(snap).exists) return;
-      saved = snap;
-      set({ saved: savedSummary(snap) });
+      if (!saved && snap) showSaved(snap);
     },
     (e) => log(`load failed: ${describe(e)}`),
   );

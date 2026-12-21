@@ -1,3 +1,4 @@
+import { NAME_MAX } from '../app/types';
 import type { AppActions, AppState } from '../app/types';
 import type { Language } from '../core/types';
 import { dictKeyFor } from '../dict/dictionary';
@@ -26,13 +27,14 @@ export interface ScreenView {
 
 export function createHome(app: UiApp, openJoin: () => void): ScreenView {
   const a = app.actions;
-  // resume strip
+  // resume strip: the solo game, else the one with a friend
+  let kind: keyof AppState['saved'] = 'solo';
   const resumeSummary = h('small');
   const resume = h(
     'div',
     { class: 'resume' },
-    h('button', { class: 'go', onclick: () => a.resume() }, h('span', { class: 'gb' }, icon('play')), h('span', {}, h('b', {}, 'Resume'), resumeSummary)),
-    h('button', { class: 'ib flat', 'aria-label': 'Discard saved game', onclick: () => a.discardSaved() }, icon('x'))
+    h('button', { class: 'go', onclick: () => a.resume(kind) }, h('span', { class: 'gb' }, icon('play')), h('span', {}, h('b', {}, 'Resume'), resumeSummary)),
+    h('button', { class: 'ib flat', 'aria-label': 'Discard saved game', onclick: () => a.discardSaved(kind) }, icon('x'))
   );
 
   // who: avatar, name, tile set
@@ -40,7 +42,7 @@ export function createHome(app: UiApp, openJoin: () => void): ScreenView {
   const name = h('input', {
     'aria-label': 'Your name',
     placeholder: 'Your name',
-    maxlength: 16,
+    maxlength: NAME_MAX,
     autocomplete: 'nickname',
     spellcheck: 'false',
     enterkeyhint: 'done'
@@ -74,8 +76,9 @@ export function createHome(app: UiApp, openJoin: () => void): ScreenView {
     el,
     update(s) {
       const p = s.prefs;
-      show(resume, s.saved.exists);
-      text(resumeSummary, s.saved.summary ?? '');
+      kind = s.saved.solo ? 'solo' : 'friend';
+      show(resume, !!s.saved[kind]);
+      text(resumeSummary, s.saved[kind]?.summary ?? '');
       text(ava, (p.name.trim()[0] ?? '?').toUpperCase());
       if (document.activeElement !== name && name.value !== p.name) name.value = p.name;
       lang.set(p.language);

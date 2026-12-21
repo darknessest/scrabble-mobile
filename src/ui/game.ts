@@ -1,11 +1,11 @@
-import type { AppActions, AppState } from '../app/types';
+import type { AppActions, AppState, ShownRules } from '../app/types';
 import type { PlayerId } from '../core/types';
 import { createBoard, type FlightHooks, type Launch } from './board';
 import { attr, h, icon, list, setIcon, show, text } from './dom';
 import { enableDrag } from './drag';
 import type { UiEvent } from './events';
 import { createFlights } from './flight';
-import { entryKey, entryNodes, mmss, nameOf, points, scoreRows, seats } from './format';
+import { entryKey, entryNodes, mmss, nameOf, num, points, scoreRows, seats } from './format';
 import { fx } from './fx';
 import type { IconName } from './icons';
 import { countTo, once } from './motion';
@@ -33,9 +33,9 @@ const seatKey = (session: string, id: PlayerId) => `${session}:${id}`;
  * on their way to it, the number waits: it counts up as each one lands (the last to the latest value, then `onRelease`).
  */
 function scoreTicker(sc: HTMLElement, onRelease: () => void) {
-  const num = h('span', { 'aria-hidden': 'true' });
+  const digits = h('span', { 'aria-hidden': 'true' });
   const spoken = h('span', { class: 'vh' });
-  sc.append(num, spoken);
+  sc.append(digits, spoken);
   let key = '';
   /** The latest value (spoken at once), and the one the number on screen shows or is counting to. */
   let target = 0;
@@ -49,14 +49,15 @@ function scoreTicker(sc: HTMLElement, onRelease: () => void) {
     stop?.();
     stop = null;
     goal = value;
-    text(num, String(value));
+    text(digits, num(value));
   }
   function count(to: number): void {
-    const from = Number(num.textContent);
-    if (num.textContent === '' || !Number.isFinite(from)) return snap(to);
+    // What the count shows right now, which may be on its way from the last change; num() writes a real minus sign.
+    const from = Number(digits.textContent.replace('−', '-'));
+    if (digits.textContent === '' || !Number.isFinite(from)) return snap(to);
     stop?.();
     goal = to;
-    stop = countTo(num, from, to, COUNT_MS, () => {
+    stop = countTo(digits, from, to, COUNT_MS, () => {
       stop = null;
       once(sc, 'bump', 400, 'scBump');
     });
@@ -70,7 +71,7 @@ function scoreTicker(sc: HTMLElement, onRelease: () => void) {
 
   return {
     /** The number's element: what a score flight aims at. */
-    el: num,
+    el: digits,
     /** A score flight is still on its way here. */
     waiting: () => aloft > 0,
     /**
@@ -78,7 +79,7 @@ function scoreTicker(sc: HTMLElement, onRelease: () => void) {
      * score flights this render started toward it (the count waits for their landing).
      */
     set(value: number, seat: string, flights = 0): void {
-      text(spoken, String(value));
+      text(spoken, num(value));
       if (seat !== key) {
         clearTimeout(guard);
         aloft = 0;
@@ -149,7 +150,7 @@ function playMode(s: AppState, armed: boolean): PlayMode {
     const ask = hostDecides(s);
     return { icon: 'alert', label: 'Play', aria: ask ? 'Not in your dictionary. Ask the host' : 'Move not valid. Show why', bad: true };
   }
-  if (ev?.ok) return { icon: null, label: 'Play', pts: `+${ev.score}`, aria: `Play ${ev.words[0]?.word ?? ''} for ${points(ev.score)}` };
+  if (ev?.ok) return { icon: null, label: 'Play', pts: num(ev.score, true), aria: `Play ${ev.words[0]?.word ?? ''} for ${points(ev.score)}` };
   return { icon: null, label: 'Play', aria: 'Play' };
 }
 
@@ -178,9 +179,22 @@ export interface GameScreen {
   tick(s: AppState, now: number): boolean;
   /** Lands every score flight at once (the screen is going away); the plaques count up to their scores. */
   settle(): void;
+  /** Escape with nothing over the game: undoes the innermost mode (exchange, a selected tile). */
+  escape(): void;
+  /** Moves focus to the board's current square (a stage or sheet that held it closed). */
+  focusBoard(): void;
+  /** Viewport y of the top of the names, also while the scoreboard is hidden behind the gate: the felt above it is free. */
+  namesTop(): number;
 }
 
-export function createGame(app: { getState(): AppState; actions: AppActions }): GameScreen {
+export interface GameApp {
+  getState(): AppState;
+  actions: AppActions;
+  /** What the dock's own Rematch may agree to; undefined when the results have to show the rules first (see createGameOver). */
+  rematchRules(s: AppState): ShownRules | undefined;
+}
+
+export function createGame(app: GameApp): GameScreen {
   const a = app.actions;
 
   // ---- scoreboard ----
@@ -434,6 +448,7 @@ export function createGame(app: { getState(): AppState; actions: AppActions }): 
     const turn = !v || v.ended || !started ? -1 : v.currentPlayer === s.me ? 0 : 1;
     mid.dataset.turn = String(turn);
     menuBtn.classList.toggle('upd', s.diag.updateReady);
+    attr(menuBtn, 'aria-label', s.diag.updateReady ? 'Menu, update available' : 'Menu');
   }
 
   /** The plaque's last-turn line under the score (seat i: 0 me, 1 the opponent). */
@@ -525,6 +540,13 @@ export function createGame(app: { getState(): AppState; actions: AppActions }): 
     zone: board.zone,
     tick,
     settle: () => flights.settle(),
+    escape() {
+      const l = app.getState().local;
+      if (l.exchange.active) a.toggleExchange();
+      else if (l.selected) a.selectTile(null);
+    },
+    focusBoard: () => board.focusSquare(),
+    namesTop: () => me.el.getBoundingClientRect().top,
     update(s, ev = []) {
       // The board first: the plaques need to know which of them a chip is flying to before they count up.
       const launched = board.update(s, ev);

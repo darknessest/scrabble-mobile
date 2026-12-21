@@ -11,6 +11,8 @@ export interface Link {
   send(msg: WireMessage): void;
   onMessage(fn: (msg: WireMessage) => void): void;
   onStatus(fn: (status: LinkStatus, detail: string | null) => void): void;
+  /** Relay host: whether another device may take the empty guest seat (yes until the game starts). Missing on other links. */
+  seatOpen?(open: boolean): void;
   close(): void;
 }
 
@@ -37,6 +39,8 @@ export interface AppDeps {
     newRoomCode(): string;
     /** Accepts a typed room code or a join URL. */
     normalizeRoomCode(input: string): string | null;
+    /** What a pairing code is; null when the text is not one. */
+    codeType(text: string): 'offer' | 'answer' | null;
     joinUrl(room: string): string;
     roomFromLocation(): string | null;
   };

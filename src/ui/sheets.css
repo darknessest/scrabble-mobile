@@ -1,0 +1,73 @@
+/* Motion and details of the screens around the table (split from chrome.css, which holds press feel, scoreboard and dock): sheets,
+   the Menu's switches, toasts, pairing, screen entrances. Loaded after chrome.css. Transform/opacity only, on the individual
+   translate / scale properties so the existing transforms keep working. */
+
+/* ---- sheets: exit, and the grabber / header row as a drag handle ---- */
+.ov.out { pointer-events: none; }
+.ov.out .sheet { animation: sheetDown 180ms var(--ease-in, cubic-bezier(0.4, 0, 1, 1)) forwards; }
+.ov.out .scrim { animation: scrimOut 150ms var(--ease-in, cubic-bezier(0.4, 0, 1, 1)) forwards; }
+@keyframes sheetDown { to { translate: 0 100%; } }
+@keyframes sheetSide { to { translate: 100% 0; } }
+@keyframes scrimOut { to { opacity: 0; } }
+@media (min-aspect-ratio: 21/20) {
+  .ov.out .sheet { animation-name: sheetSide; }
+}
+.sheet > .grab, .sheet > .srow { touch-action: none; -webkit-user-select: none; user-select: none; }
+.sheet > .grab { position: relative; }
+.sheet > .grab::before { content: ''; position: absolute; inset: -12px -40px; }
+
+/* unseen tiles: the blank picker's grid, each tile with what is left of it */
+.unseen { list-style: none; margin: 0; display: grid; grid-template-columns: repeat(7, minmax(44px, 1fr)); gap: 6px; padding: 4px 0 6px; }
+.unseen .lt { position: relative; }
+.unseen .lt i {
+  position: absolute; right: 4px; bottom: 4px; font-style: normal; font-size: 11px; font-weight: 700; line-height: 1;
+  color: var(--paper-2); font-variant-numeric: tabular-nums;
+}
+.unseen .lt.bl > span[aria-hidden] { color: var(--blank-ink); }
+.unseen .lt.none { opacity: 0.3; }
+
+/* The Menu's read-only rules line sits where the settings chips were, with their spacing above the switch rows. */
+.sheet > .rules { margin: 0 0 6px; }
+
+/* Menu switches: real checkboxes; drawn like .sw where the browser has no switch control of its own */
+.swl { cursor: pointer; }
+.swl > span { flex: 1; }
+.swi { flex: none; margin: 0 2px 0 0; accent-color: var(--gold); cursor: pointer; }
+.swi:not(.native) {
+  -webkit-appearance: none; appearance: none; width: 52px; height: 32px; border-radius: 99px;
+  background: radial-gradient(circle closest-side, #fff calc(100% - 1px), transparent) 3px 3px / 26px 26px no-repeat, rgba(42, 29, 16, 0.2);
+  transition: background-position 0.2s var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 0.2s;
+}
+.swi:not(.native):checked { background-position: 23px 3px; background-color: var(--gold); }
+.swi:focus-visible { outline-offset: 3px; border-radius: 99px; }
+/* A switch the system holds off (Score flight under reduced motion): locked, with the reason in a muted line under its label. */
+.swl.off, .swi:disabled { cursor: default; }
+.swi:not(.native):disabled { opacity: 0.45; }
+.swn { display: block; margin-top: 1px; font-size: 13px; font-weight: 500; line-height: 1.25; color: var(--paper-2); }
+
+/* ---- toasts: float over the top of the board, never shift layout ---- */
+.toasts { position: absolute; z-index: 6; top: 3%; left: 50%; transform: translateX(-50%); width: max-content; max-width: 92%; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
+.toasts.top { position: fixed; z-index: 40; top: calc(var(--st) + 12px); max-width: min(92vw, 460px); }
+.toast {
+  pointer-events: auto; display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 8px 14px; border-radius: 18px;
+  background: rgba(16, 41, 31, 0.94); color: var(--ink); font-size: 14px; font-weight: 650; text-align: left;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); animation: toastIn 0.3s ease-out;
+}
+.toast .ico { width: 18px; height: 18px; }
+.toast.bad .ico { color: var(--bad-soft); }
+.toast.good .ico { color: #6fd69a; }
+@keyframes toastIn { from { opacity: 0; transform: translateY(-8px); } }
+.toast.out { pointer-events: none; animation: toastOut 160ms var(--ease-in, cubic-bezier(0.4, 0, 1, 1)) forwards; }
+@keyframes toastOut { to { opacity: 0; translate: 0 -6px; } }
+
+/* ---- pairing ---- */
+.qr img.in { animation: qrIn 240ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)); }
+@keyframes qrIn { from { opacity: 0; } }
+.code .tiles > .deal { animation: codeDeal 220ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)) backwards; animation-delay: calc(var(--i, 0) * 40ms); }
+@keyframes codeDeal { from { opacity: 0; translate: 0 8px; } }
+
+/* ---- screen entrances: flow screens fade and rise; the game only fades (its fixed drag layer needs an untransformed ancestor) ---- */
+.flow { animation: flowIn 240ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)); }
+@keyframes flowIn { from { opacity: 0; translate: 0 8px; } }
+.game { animation: gameIn 240ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)); }
+@keyframes gameIn { from { opacity: 0; } }

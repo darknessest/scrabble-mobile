@@ -1,0 +1,2 @@
+/* Players who asked their system for more contrast, and Windows forced colours. Loaded last: everything here belongs inside
+   @media (prefers-contrast: more) or @media (forced-colors: active), so nothing changes for anybody else. */

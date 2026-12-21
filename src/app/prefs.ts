@@ -1,10 +1,10 @@
 import type { AppDeps } from './deps';
+import { NAME_MAX } from './types';
 import type { AppState, SessionSettings } from './types';
 
 type Prefs = AppState['prefs'];
 
 const KEY = 'scrabble.prefs';
-const NAME_MAX = 20;
 
 export function sanitizePrefs(raw: unknown): Prefs {
   const p = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;

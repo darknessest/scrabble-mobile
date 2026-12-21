@@ -22,6 +22,8 @@ export interface SessionInfo {
   ready: Record<PlayerId, boolean>;
   started: boolean; // true once the ready countdown finished (always true in solo)
   rematch: Record<PlayerId, boolean>;
+  /** Games won in this session (a draw counts for nobody). Optional: older builds neither send nor read it; missing is 0. */
+  wins?: Record<PlayerId, number>;
   /** Monotonic revision, incremented by the host on every change it broadcasts. */
   rev: number;
   /** Set when the host auto-passed someone on timeout; the app shows a one-off toast per (player, moveNumber). */
@@ -34,10 +36,16 @@ export interface ClockInfo {
   startMsLeft: number | null; // countdown to game start after both players are ready
 }
 
+/** The sender leaves on purpose (never sent on a reload or a drop). Older builds ignore it. */
+export interface Bye {
+  t: 'bye';
+}
+
 export type HostMessage =
   | { t: 'state'; v: typeof PROTOCOL_VERSION; session: SessionInfo; view: GameView; clock: ClockInfo }
   | { t: 'reject'; error: MoveError; word?: string; moveNumber: number }
-  | { t: 'draft'; tiles: DraftTile[]; moveNumber: number };
+  | { t: 'draft'; tiles: DraftTile[]; moveNumber: number }
+  | Bye;
 
 export type ClientIntent =
   | { type: 'action'; moveNumber: number; action: Exclude<Action, { type: 'timeout' }> }
@@ -52,6 +60,7 @@ export type ClientIntent =
 export type ClientMessage =
   | { t: 'hello'; v: typeof PROTOCOL_VERSION; name: string; sessionId: string | null }
   | { t: 'intent'; intent: ClientIntent }
-  | { t: 'draft'; tiles: DraftTile[]; moveNumber: number };
+  | { t: 'draft'; tiles: DraftTile[]; moveNumber: number }
+  | Bye;
 
 export type WireMessage = HostMessage | ClientMessage;

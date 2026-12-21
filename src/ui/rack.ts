@@ -153,10 +153,12 @@ export function createRack(onTap: (tileId: string) => void): RackView {
 
     // Deal and refill: CSS keyframes staggered by --i, one-shot so a re-shown screen does not replay them.
     // A refill waits for my word to stamp (and its bingo) so it rises with its own deal cue; reduced motion drops the delay.
+    // Any other deal takes the game screen's --rise0, if index.ts set one (Go: the gate starts to leave first).
     const lead = risen.length && !reduced() ? Math.round(refillDelay(ev)) : 0;
     risen.forEach((sl, i) => {
       sl.btn.style.setProperty('--i', String(i));
-      sl.btn.style.setProperty('--rise0', `${lead}ms`);
+      if (lead) sl.btn.style.setProperty('--rise0', `${lead}ms`);
+      else sl.btn.style.removeProperty('--rise0');
       once(sl.btn, 'rise', lead + T.dur.rise + i * T.stagger.deal + 300, 'rtRise');
     });
     anims = anims.filter((a) => a.playState !== 'finished');

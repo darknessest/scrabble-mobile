@@ -8,6 +8,11 @@ export function mmss(ms: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+/** A score or an adjustment in digits, with a real minus sign ('-' is a hyphen); `plus` also signs a gain: '+8', '−3'. */
+export function num(n: number, plus = false): string {
+  return n < 0 ? `−${-n}` : `${plus && n > 0 ? '+' : ''}${n}`;
+}
+
 export function nameOf(s: AppState, id: PlayerId | null): string {
   if (!id) return '';
   return s.session?.names[id] || (id === s.me ? s.prefs.name : '') || '?';
@@ -40,7 +45,7 @@ export function scoreRows(history: HistoryEntry[], cols: PlayerId[]): (HistoryEn
 /** Compact rendering of one turn: WORD +score, or an icon for pass / exchange / timeout. */
 export function entryNodes(e: HistoryEntry | null): Node[] {
   if (!e) return [];
-  if (e.type === 'move') return [h('b', {}, e.words[0] ?? ''), h('span', {}, String(e.score))];
+  if (e.type === 'move') return [h('b', {}, e.words[0] ?? ''), h('span', {}, num(e.score))];
   if (e.type === 'exchange') return [icon('swap', 'ico sm'), h('span', {}, String(e.count))];
   return [icon(e.timeout ? 'timer' : 'pass', 'ico sm')];
 }
@@ -50,7 +55,16 @@ export function entryKey(e: HistoryEntry | null): string {
 }
 
 export function points(n: number): string {
-  return `${n} point${n === 1 ? '' : 's'}`;
+  return `${num(n)} point${n === 1 ? '' : 's'}`;
+}
+
+/**
+ * The game is over and its scores include the leftover-tile adjustments. False while index.ts holds the results back after the
+ * last word (it passes the pre-adjustment scores then): a winner's crown and the adjustments wait for this.
+ */
+export function tallied(v: GameView): boolean {
+  const end = v.ended;
+  return !!end && v.players.every((p) => v.scores[p] === end.finalScores[p]);
 }
 
 /**

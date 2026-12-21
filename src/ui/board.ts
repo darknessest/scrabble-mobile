@@ -4,7 +4,7 @@ import type { PlayerId, Premium } from '../core/types';
 import { h, text } from './dom';
 import type { UiEvent } from './events';
 import { canFly, type Flights } from './flight';
-import { cellName } from './format';
+import { cellName, num } from './format';
 import { once, reduced, T } from './motion';
 
 const N = BOARD_SIZE;
@@ -76,6 +76,8 @@ export interface BoardView {
   tileRects(s: AppState): Map<string, DOMRect>;
   /** Shakes the pending tiles (an invalid Play). */
   shake(): void;
+  /** Moves focus to the board's current square: the last one that had it, the start square at first. */
+  focusSquare(): void;
   /** Board cell under an element, if any. */
   cellAt(target: Element | null): { x: number; y: number; btn: HTMLButtonElement } | null;
 }
@@ -217,7 +219,7 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
 
   /** The '+N' chip on the word's last tile, popping after `delay` ms. `flight`: it only pops and stays (flight.ts takes it on). */
   function chip(host: HTMLElement, score: number, bingo: boolean, delay: number, flight = false): HTMLElement {
-    const el = h('span', { class: `gain${flight ? ' flight' : ''}${bingo ? ' bingo' : ''}`, 'aria-hidden': 'true' }, `+${score}`);
+    const el = h('span', { class: `gain${flight ? ' flight' : ''}${bingo ? ' bingo' : ''}`, 'aria-hidden': 'true' }, num(score, true));
     el.style.setProperty('--gd', `${Math.round(delay)}ms`);
     host.append(el);
     return el;
@@ -278,7 +280,7 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
     const ev = s.local.evaluation;
     const end = s.local.placements.reduce((m, p) => Math.max(m, key(p.x, p.y)), -1);
     if (ev && end >= 0) {
-      const label = ev.ok ? `+${ev.score}` : '✕';
+      const label = ev.ok ? num(ev.score, true) : '✕';
       const moved = badge.parentElement !== cells[end].btn;
       if (moved) cells[end].btn.append(badge);
       if (moved || badge.textContent !== label) once(badge, 'bump', T.med + SLACK, 'bBump');
@@ -305,6 +307,7 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
     shake() {
       for (const cell of cells) if (cell.key.startsWith('pend|')) beat(cell.tile, 'shake', T.dur.shake + SLACK, 'tShake');
     },
+    focusSquare: () => cells[focus].btn.focus({ preventScroll: true }),
     cellAt(target) {
       const i = indexOf(target);
       return i < 0 ? null : { x: i % N, y: (i / N) | 0, btn: cells[i].btn };

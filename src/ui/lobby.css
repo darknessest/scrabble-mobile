@@ -50,6 +50,9 @@
 }
 
 /* ---------- Ready gate ---------- */
+/* index.ts puts .gated on the game screen while the gate covers it: the scoreboard behind has nothing to say yet. It keeps its
+   box, so the board does not move when it returns. */
+.game.gated .hud, .game.gated .hud .car { visibility: hidden; }
 /* Avatar 48 + name 44 + check 16 + gaps: the column keeps its height while the check is hidden, so a Ready mark shifts nothing. */
 .gp { gap: 2px; min-height: 112px; }
 .gp .nm {

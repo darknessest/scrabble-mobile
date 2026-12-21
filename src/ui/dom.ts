@@ -15,6 +15,16 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = 
   return el;
 }
 
+let keyed = false;
+addEventListener('keydown', () => (keyed = true), true);
+addEventListener('pointerdown', () => (keyed = false), true);
+
+/**
+ * The last input was a key, not a pointer. A screen, stage or sheet it opened then moves focus to its first control; after a
+ * touch only the container itself takes focus, so no ring appears.
+ */
+export const byKey = (): boolean => keyed;
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export function icon(name: IconName, cls = 'ico'): SVGSVGElement {
