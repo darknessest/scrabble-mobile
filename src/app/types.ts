@@ -55,6 +55,7 @@ export interface AppState {
     evaluation: Evaluation | null; // live evaluation of placements (null when none)
     exchange: { active: boolean; tileIds: string[] };
     awaitingHost: boolean; // client sent an intent and waits for state/reject
+    rejects: number; // client: host rejections of my current move received so far; only grows (the UI diffs it)
   };
   remoteDraft: DraftTile[] | null;
 
@@ -128,8 +129,12 @@ export interface AppActions {
    * patches the rules; any change clears both Ready marks (before start) or the rematch marks (after the end).
    */
   setSessionSettings(patch: Partial<SessionSettings>): void;
-  ready(): void;
-  rematch(): void;
+  /**
+   * rev: the session.rev of the rules this player was shown (the host ignores consent to rules that changed since). A client
+   * sends it, falling back to the current session.rev when omitted; the authority's own Ready and Rematch ignore it.
+   */
+  ready(rev?: number): void;
+  rematch(rev?: number): void;
   reconnect(): void;
 
   // chrome

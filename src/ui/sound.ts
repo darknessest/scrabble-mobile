@@ -5,7 +5,8 @@
 //
 // iOS: navigator.audioSession.type = 'ambient' is set before the context exists (mixes with music, obeys the silent switch).
 // The context is created or resumed only inside real activation events (a touch pointerdown is not one), resumed whenever it is
-// not running (covers iOS 'interrupted'), suspended while the page is hidden. Nothing here throws.
+// not running (covers iOS 'interrupted'), suspended while the page is hidden. Hiding the page or turning Sound off also stops every
+// scheduled source and drops cues still waiting for a resume, so nothing queued plays on return. Nothing here throws.
 
 import { T } from './motion';
 
@@ -42,6 +43,10 @@ let buffers: Map<Voice, AudioBuffer> | null = null;
 let enabled = false;
 let installed = false;
 let resuming: Promise<void> | null = null;
+/** Sources started by schedule() and not yet ended, with their gain stage. */
+const live = new Map<AudioBufferSourceNode, GainNode>();
+/** Bumped by silence(): a cue waiting on a resume plays only if no hide or mute came in between. */
+let gen = 0;
 
 const visible = () => typeof document === 'undefined' || document.visibilityState === 'visible';
 const dbToGain = (db: number) => Math.pow(10, db / 20);
@@ -231,8 +236,29 @@ function unlock(): void {
   }
 }
 
+/** Stops and drops every scheduled source (ended may not fire while suspended, so they are disconnected here). */
+function silence(): void {
+  gen++;
+  for (const [src, g] of live) {
+    try {
+      src.onended = null;
+      src.stop();
+    } catch {
+      // already stopped
+    }
+    try {
+      src.disconnect();
+      g.disconnect();
+    } catch {
+      // never throws
+    }
+  }
+  live.clear();
+}
+
 function onVisibility(): void {
   try {
+    if (!visible()) silence();
     if (!ctx) return;
     if (!visible()) void ctx.suspend().catch(() => undefined);
     else if (enabled && ctx.state !== 'running') void ctx.resume().catch(() => undefined);
@@ -257,6 +283,7 @@ export function setSound(on: boolean): void {
   if (on === enabled) return;
   enabled = on;
   try {
+    if (!on) silence();
     if (!on && ctx && ctx.state === 'running') void ctx.suspend().catch(() => undefined);
   } catch {
     // never throws
@@ -280,9 +307,10 @@ export function play(hits: Hit[]): void {
     if (c.state === 'running') return schedule(c, hits);
     // The tap that unlocked the context may be the one that plays: wait for its resume, but never play a stale cue.
     const asked = performance.now();
+    const g = gen;
     resuming?.then(() => {
-      if (performance.now() - asked < 300 && enabled && visible() && c.state === 'running') schedule(c, hits);
-    });
+      if (g === gen && performance.now() - asked < 300 && enabled && visible() && c.state === 'running') schedule(c, hits);
+    })?.catch(() => undefined);
   } catch {
     // never throws
   }
@@ -305,10 +333,16 @@ function schedule(c: Ctx, hits: Hit[]): void {
     src.connect(g);
     g.connect(m);
     src.onended = () => {
-      src.disconnect();
-      g.disconnect();
+      live.delete(src);
+      try {
+        src.disconnect();
+        g.disconnect();
+      } catch {
+        // never throws
+      }
     };
     src.start(now + Math.max(0, hit.at ?? 0));
+    live.set(src, g);
   }
 }
 

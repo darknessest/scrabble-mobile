@@ -43,6 +43,9 @@ export const canVibrate = typeof navigator !== 'undefined' && typeof navigator.v
 let haptics = true;
 let lastLow = -Infinity;
 let tock = false;
+/** Delayed pulses not yet fired; hiding the page cancels them, so none lands on return. */
+const pending = new Set<number>();
+let listening = false;
 
 const visible = () => typeof document === 'undefined' || document.visibilityState === 'visible';
 const shift = (hits: Hit[], after: number): Hit[] => (after > 0 ? hits.map((h) => ({ ...h, at: (h.at ?? 0) + after })) : hits);
@@ -123,6 +126,12 @@ function sounds(name: FxName, opts: FxOptions): Hit[] {
   }
 }
 
+function cancelPending(): void {
+  if (visible()) return;
+  for (const id of pending) window.clearTimeout(id);
+  pending.clear();
+}
+
 function buzz(p: number | number[], afterMs: number): void {
   if (!haptics || !canVibrate || !visible()) return;
   // Chrome blocks (and warns about) vibrate before the page's first user activation.
@@ -130,13 +139,21 @@ function buzz(p: number | number[], afterMs: number): void {
   if (ua && !ua.hasBeenActive) return;
   const run = () => {
     try {
-      if (visible()) navigator.vibrate(p);
+      if (haptics && visible()) navigator.vibrate(p);
     } catch {
       // never throws
     }
   };
-  if (afterMs > 0) window.setTimeout(run, afterMs);
-  else run();
+  if (afterMs <= 0) return run();
+  if (!listening && typeof document !== 'undefined') {
+    listening = true;
+    document.addEventListener('visibilitychange', cancelPending);
+  }
+  const id = window.setTimeout(() => {
+    pending.delete(id);
+    run();
+  }, afterMs);
+  pending.add(id);
 }
 
 /** One cue, `after` seconds from now: its sound on the audio clock and its pulse on a timer, so the two line up. */

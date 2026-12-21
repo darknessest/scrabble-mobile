@@ -31,13 +31,14 @@ export interface App {
 
 type PlayerAction = Exclude<Action, { type: 'timeout' }>;
 
-const emptyLocal = (rackOrder: string[] = []): AppState['local'] => ({
+const emptyLocal = (rackOrder: string[] = [], rejects = 0): AppState['local'] => ({
   rackOrder,
   selected: null,
   placements: [],
   evaluation: null,
   exchange: { active: false, tileIds: [] },
   awaitingHost: false,
+  rejects,
 });
 
 const idlePair = (relayAvailable: boolean): PairState => ({
@@ -326,7 +327,7 @@ export function createApp(deps: AppDeps): App {
     const rackOrder = reconcileOrder(state.local.rackOrder, view.rack);
     set({
       view,
-      local: newTurn ? emptyLocal(rackOrder) : { ...state.local, rackOrder },
+      local: newTurn ? emptyLocal(rackOrder, state.local.rejects) : { ...state.local, rackOrder },
       remoteDraft: newTurn ? null : state.remoteDraft,
     });
     if (newGame) setUi({ overDismissed: false, sheet: state.ui.sheet === 'over' ? null : state.ui.sheet });
@@ -614,7 +615,7 @@ export function createApp(deps: AppDeps): App {
       }
       case 'reject':
         if (msg.moveNumber !== state.view?.moveNumber) return;
-        setLocal({ awaitingHost: false });
+        setLocal({ awaitingHost: false, rejects: state.local.rejects + 1 });
         return toast(errorText(msg.error, msg.word), 'bad');
       case 'draft':
         return onDraft(msg.tiles, msg.moveNumber);
@@ -625,8 +626,11 @@ export function createApp(deps: AppDeps): App {
     const opponent = state.opponent;
     if (!opponent || !game) return;
     if (intent.type === 'ready' || intent.type === 'rematch') {
-      // Consent given for rules that changed since (the guest gets the new rules in the broadcast it is about to receive).
-      if (typeof intent.rev === 'number' && intent.rev < rulesRev) return log(`ignored ${intent.type} for rev ${intent.rev}`);
+      // Consent given for rules that changed since (the guest gets the new rules in the broadcast it is about to receive), or
+      // for a rev this host never issued. An omitted rev (an older build) counts.
+      const { rev } = intent;
+      const issued = typeof rev === 'number' && Number.isSafeInteger(rev) && rev >= rulesRev && rev <= (state.session?.rev ?? 0);
+      if (rev !== undefined && !issued) return log(`ignored ${intent.type} for rev ${String(rev)}`);
       return intent.type === 'ready' ? markReady(opponent) : markRematch(opponent);
     }
     if (intent.type !== 'action') return;
@@ -947,17 +951,17 @@ export function createApp(deps: AppDeps): App {
       rulesRev = state.session?.rev ?? 0;
     },
 
-    ready() {
+    ready(rev) {
       if (state.role === 'host' && state.me) {
         // A stored dictionary is still loading into memory: Ready lands once it is in.
         if (!words && wordsKey && state.dicts[wordsKey].state === 'ready') readyOnLoad = wordsKey;
         markReady(state.me);
-      } else if (state.role === 'client') send({ t: 'intent', intent: { type: 'ready', rev: state.session?.rev } });
+      } else if (state.role === 'client') send({ t: 'intent', intent: { type: 'ready', rev: rev ?? state.session?.rev } });
     },
 
-    rematch() {
+    rematch(rev) {
       if (isAuthority() && state.me) markRematch(state.me);
-      else if (state.role === 'client') send({ t: 'intent', intent: { type: 'rematch', rev: state.session?.rev } });
+      else if (state.role === 'client') send({ t: 'intent', intent: { type: 'rematch', rev: rev ?? state.session?.rev } });
     },
 
     reconnect() {

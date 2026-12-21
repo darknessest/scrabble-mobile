@@ -372,11 +372,14 @@ details[open] > summary .chev { transform: rotate(180deg); }
 .bt { display: flex; align-items: center; gap: 10px; color: var(--paper-2); }
 .bt .lt { width: 40px; min-height: 40px; font-size: 18px; }
 
-/* centred overlays drawn straight on the scrim (no card) */
+/* centred overlays drawn straight on the scrim (no card). A stack taller than the screen scrolls inside the stage from its top
+   (safe centring) instead of being clipped at both ends; its rows keep their height, and the game behind never scrolls. */
 .stage {
-  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; justify-content: safe center; gap: 18px;
   padding: calc(var(--st) + 20px) calc(var(--sr) + 20px) calc(var(--sb) + 20px) calc(var(--sl) + 20px); text-align: center; animation: fade 0.25s ease-out;
+  overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
 }
+.stage > * { flex: none; }
 .crown { width: 56px; height: 56px; color: var(--gold); stroke-width: 1.6; }
 .ico.big { width: 48px; height: 48px; color: var(--bad-soft); }
 .winner { font-size: 40px; font-weight: 850; line-height: 1; letter-spacing: -0.01em; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -409,6 +412,21 @@ details[open] > summary .chev { transform: rotate(180deg); }
 .big-t { font-size: 22px; font-weight: 800; }
 .sub { color: var(--ink-2); font-weight: 600; }
 .sub:empty { display: none; }
+/* Short screens (landscape phones): the two-player result (crown, winner, reason, finals with adjustments, stats, rules, actions)
+   needs about 460 px at the sizes above; compacted about 290 px plus the safe-area insets (311 px with an iPhone's 21 px landscape inset), so it fits 320 px. */
+@media (max-height: 500px) {
+  .stage { gap: 6px; padding-top: calc(var(--st) + 8px); padding-bottom: calc(var(--sb) + 8px); }
+  .stage .crown { width: 32px; height: 32px; }
+  .stage .winner { font-size: 28px; }
+  .stage .sub, .stage .stats { font-size: 13px; }
+  .stage .fp { font-size: 13px; }
+  .stage .fp b { font-size: 24px; line-height: 1.1; }
+  .stage .fp small { font-size: 12px; }
+  .stage .rc { height: 36px; }
+  .stage .rc .dbar { bottom: -5px; }
+  .stage .acts { margin-top: 0; }
+  .stage .play, .stage .ghostbtn { height: 44px; }
+}
 
 /* camera */
 .cam { background: #000; }

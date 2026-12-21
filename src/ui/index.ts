@@ -36,8 +36,11 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
 
   // ---- back gesture: one history entry while an overlay is open ----
   // The entry keeps the URL (and its #room hash) exactly. It is removed with history.back() only while it is still the current,
-  // untouched entry: env.showRoom's replaceState (state null) or a join link's new hash entry means the history moved on, and
-  // going back then could land on an older #room and make the hashchange handler join it again.
+  // untouched entry: a new URL (env.showRoom naming another room or none, a join link's new hash entry) means the history moved
+  // on, and going back then could land on an older #room and make the hashchange handler join it again. env.showRoom on the
+  // same URL keeps the entry's state, so the marker survives a Resync (and main.ts restores it after a reload's rejoin); a
+  // reload with the marker still on the current entry adopts it, so the first render pops it (or keeps it for an overlay
+  // already open) instead of leaving a second entry for the same URL. After a reload that pop may load the entry below afresh.
   let entry = 0; // id of our entry while it is the current one
   let entryHref = '';
   let seq = 0;
@@ -47,8 +50,8 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
 
   const ourEntry = (st: unknown = history.state) =>
     !!st && typeof st === 'object' && (st as Record<string, unknown>)[OVERLAY] !== undefined;
-  // A null state at the same URL is still our entry: env.showRoom(room) rewrites it in place when the URL already names that
-  // room (the Menu's Resync), and the entry before ours has that same URL, so going back from it is safe.
+  // A null state at the same URL is still our entry: a browser may replace it in place for a link to the very same URL (a join
+  // link for the room already open), and the entry before ours has that same URL, so going back from it is safe.
   const isCurrent = () =>
     !!entry &&
     location.href === entryHref &&
@@ -144,12 +147,21 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     // Forward onto an old overlay entry with nothing open: step back over it.
     if (ourEntry(e.state) && !overlayOpen(app.getState())) back();
   });
-  // A reload while a sheet was open restores our marker on the current entry: make it a plain entry again.
+  // A reload while a sheet was open restores our marker on the current entry, above an entry with the same URL: adopt it, so
+  // the first render pops it (no hashchange; a browser that loads that entry afresh finds it unmarked) or keeps it for an
+  // overlay already open. With no entry below (a tab restored alone) there is nothing to pop: make it a plain entry again.
   if (ourEntry()) {
-    try {
-      history.replaceState(null, '', location.href);
-    } catch {
-      // ignore
+    const id = (history.state as Record<string, unknown>)[OVERLAY];
+    if (typeof id === 'number' && id > 0 && history.length > 1) {
+      entry = id;
+      entryHref = location.href;
+      seq = Math.max(seq, id);
+    } else {
+      try {
+        history.replaceState(null, '', location.href);
+      } catch {
+        // ignore
+      }
     }
   }
 

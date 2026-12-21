@@ -136,17 +136,8 @@ export function diffEvents(prev: AppState | null, next: AppState): UiEvent[] {
     out.push({ t: 'turn', mine: nv.currentPlayer === next.me });
   }
 
-  if (
-    next.role === 'client' &&
-    prev.local.awaitingHost &&
-    !next.local.awaitingHost &&
-    sameGame &&
-    pv.moveNumber === nv.moveNumber &&
-    prev.link.status === 'connected' &&
-    next.link.status === 'connected'
-  ) {
-    out.push({ t: 'reject' });
-  }
+  // The store counts the host's rejections of my current move, so one that lands before the next frame still shows.
+  if (next.role === 'client' && sameGame && next.local.rejects > prev.local.rejects) out.push({ t: 'reject' });
 
   for (const p of Object.keys(ns.ready)) if (ns.ready[p] && !ps.ready[p]) out.push({ t: 'ready', by: who(p) });
 

@@ -72,7 +72,9 @@ export function createReady(a: AppActions): OverlayView & { tick(s: AppState, no
   const readyLabel = h('span', {}, 'Ready');
   // Set while the host's dictionary download failed: the button retries it instead.
   let retry: DictKey | null = null;
-  const readyBtn = h('button', { class: 'play', onclick: () => (retry ? a.downloadDict(retry) : a.ready()) }, readyIcon, readyLabel);
+  // The session rev the rules line was last shown for: Ready consents to those rules, not to a state not yet on screen.
+  let rulesRev: number | undefined;
+  const readyBtn = h('button', { class: 'play', onclick: () => (retry ? a.downloadDict(retry) : a.ready(rulesRev)) }, readyIcon, readyLabel);
   const leave = h('button', { class: 'ib flat back', 'aria-label': 'Leave', onclick: () => a.leave() }, icon('back'));
   const { el } = stage('Get ready', 'dialog', h('div', { class: 'gate' }, p0.el, ring, p1.el), rules.el, readyBtn, status);
   el.append(leave);
@@ -144,6 +146,7 @@ export function createReady(a: AppActions): OverlayView & { tick(s: AppState, no
         dict: d && (host || dictState === 'downloading') ? d.dict : undefined,
         key: session.id
       });
+      rulesRev = session.rev;
 
       const connected = s.link.status === 'connected';
       const ready = !!(s.me && session.ready[s.me]);
@@ -219,7 +222,9 @@ export function createGameOver(a: AppActions): OverlayView {
   const rematchLabel = h('span', {}, 'Rematch');
   // Set while the authority's dictionary for the next game failed to download: the button retries it instead.
   let retry: DictKey | null = null;
-  const rematch = h('button', { class: 'play', onclick: () => (retry ? a.downloadDict(retry) : a.rematch()) }, icon('again'), rematchLabel);
+  // The session rev the rules line was last shown for: Rematch consents to those rules, not to a state not yet on screen.
+  let rulesRev: number | undefined;
+  const rematch = h('button', { class: 'play', onclick: () => (retry ? a.downloadDict(retry) : a.rematch(rulesRev)) }, icon('again'), rematchLabel);
   const { el, section } = stage(
     'Game over',
     'dialog',
@@ -334,6 +339,7 @@ export function createGameOver(a: AppActions): OverlayView {
       if (session) {
         rules.update(session.settings, { edit: authority, dict: d && (authority || dictState === 'downloading') ? d.dict : undefined, key: session.id });
       }
+      rulesRev = session?.rev;
 
       const mine = !!(s.me && session?.rematch[s.me]);
       const theirs = !!(s.opponent && session?.rematch[s.opponent]);
