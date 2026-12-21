@@ -59,6 +59,12 @@ const turnKey = (g: Pick<GameState, 'sessionId' | 'moveNumber' | 'ended'>, start
   `${g.sessionId}:${g.moveNumber}:${started}:${g.ended !== null}`;
 
 const describe = (e: unknown) => (e instanceof Error ? e.message : String(e));
+// Same rules for play: ruVariant matters only through the dictionary it picks (it is ignored for EN).
+const sameRules = (a: SessionSettings, b: SessionSettings) =>
+  dictKeyFor(a.language, a.ruVariant) === dictKeyFor(b.language, b.ruVariant) &&
+  a.minWordLength === b.minWordLength &&
+  a.timer.enabled === b.timer.enabled &&
+  a.timer.seconds === b.timer.seconds;
 
 function savedSummary(snap: Snapshot | null): AppState['saved'] {
   const g = snap && (snap.game ?? snap.view);
@@ -628,9 +634,16 @@ export function createApp(deps: AppDeps): App {
     if (intent.type === 'ready' || intent.type === 'rematch') {
       // Consent given for rules that changed since (the guest gets the new rules in the broadcast it is about to receive), or
       // for a rev this host never issued. An omitted rev (an older build) counts.
-      const { rev } = intent;
+      const { rev, rules } = intent;
       const issued = typeof rev === 'number' && Number.isSafeInteger(rev) && rev >= rulesRev && rev <= (state.session?.rev ?? 0);
       if (rev !== undefined && !issued) return log(`ignored ${intent.type} for rev ${String(rev)}`);
+      // Revs are re-issued after a restart that lost the last save, so the rules shown must match too. Omitted rules count.
+      // Both sides are sanitized: a resumed legacy save can hold settings the guest echoes back raw.
+      const current = state.session?.settings;
+      const shown = rules && typeof rules === 'object' ? sanitizeSettings(rules) : null;
+      if (rules !== undefined && !(shown && current && sameRules(shown, sanitizeSettings(current)))) {
+        return log(`ignored ${intent.type} for other rules`);
+      }
       return intent.type === 'ready' ? markReady(opponent) : markRematch(opponent);
     }
     if (intent.type !== 'action') return;
@@ -917,16 +930,8 @@ export function createApp(deps: AppDeps): App {
       if (!beforeStart && !afterEnd) return;
       const prev = s.settings;
       const settings = sanitizeSettings({ ...prev, ...patch, timer: { ...prev.timer, ...patch.timer } });
-      const changed = {
-        language: settings.language !== prev.language,
-        minWordLength: settings.minWordLength !== prev.minWordLength,
-        // ruVariant matters only through the dictionary it picks (it is ignored for EN).
-        other:
-          dictKeyFor(settings.language, settings.ruVariant) !== dictKeyFor(prev.language, prev.ruVariant) ||
-          settings.timer.enabled !== prev.timer.enabled ||
-          settings.timer.seconds !== prev.timer.seconds,
-      };
-      if (!changed.language && !changed.minWordLength && !changed.other) return;
+      if (sameRules(settings, prev)) return;
+      const changed = { language: settings.language !== prev.language, minWordLength: settings.minWordLength !== prev.minWordLength };
 
       const prefs = sanitizePrefs({ ...state.prefs, ...settings });
       savePrefs(deps.prefs, prefs);
@@ -951,17 +956,21 @@ export function createApp(deps: AppDeps): App {
       rulesRev = state.session?.rev ?? 0;
     },
 
-    ready(rev) {
+    ready(shown) {
       if (state.role === 'host' && state.me) {
         // A stored dictionary is still loading into memory: Ready lands once it is in.
         if (!words && wordsKey && state.dicts[wordsKey].state === 'ready') readyOnLoad = wordsKey;
         markReady(state.me);
-      } else if (state.role === 'client') send({ t: 'intent', intent: { type: 'ready', rev: rev ?? state.session?.rev } });
+      } else if (state.role === 'client') {
+        send({ t: 'intent', intent: { type: 'ready', rev: shown?.rev ?? state.session?.rev, rules: shown?.settings ?? state.session?.settings } });
+      }
     },
 
-    rematch(rev) {
+    rematch(shown) {
       if (isAuthority() && state.me) markRematch(state.me);
-      else if (state.role === 'client') send({ t: 'intent', intent: { type: 'rematch', rev: rev ?? state.session?.rev } });
+      else if (state.role === 'client') {
+        send({ t: 'intent', intent: { type: 'rematch', rev: shown?.rev ?? state.session?.rev, rules: shown?.settings ?? state.session?.settings } });
+      }
     },
 
     reconnect() {

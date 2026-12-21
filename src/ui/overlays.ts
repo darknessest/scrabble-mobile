@@ -1,4 +1,4 @@
-import type { AppActions, AppState, DictKey } from '../app/types';
+import type { AppActions, AppState, DictKey, SessionSettings } from '../app/types';
 import type { EndReason, PlayerId } from '../core/types';
 import { dictKeyFor } from '../dict/dictionary';
 import { attr, h, icon, list, setIcon, show, text } from './dom';
@@ -72,9 +72,9 @@ export function createReady(a: AppActions): OverlayView & { tick(s: AppState, no
   const readyLabel = h('span', {}, 'Ready');
   // Set while the host's dictionary download failed: the button retries it instead.
   let retry: DictKey | null = null;
-  // The session rev the rules line was last shown for: Ready consents to those rules, not to a state not yet on screen.
-  let rulesRev: number | undefined;
-  const readyBtn = h('button', { class: 'play', onclick: () => (retry ? a.downloadDict(retry) : a.ready(rulesRev)) }, readyIcon, readyLabel);
+  // The session rev and rules the rules line last showed: Ready consents to those rules, not to a state not yet on screen.
+  let shownRules: { rev: number; settings: SessionSettings } | undefined;
+  const readyBtn = h('button', { class: 'play', onclick: () => (retry ? a.downloadDict(retry) : a.ready(shownRules)) }, readyIcon, readyLabel);
   const leave = h('button', { class: 'ib flat back', 'aria-label': 'Leave', onclick: () => a.leave() }, icon('back'));
   const { el } = stage('Get ready', 'dialog', h('div', { class: 'gate' }, p0.el, ring, p1.el), rules.el, readyBtn, status);
   el.append(leave);
@@ -146,7 +146,7 @@ export function createReady(a: AppActions): OverlayView & { tick(s: AppState, no
         dict: d && (host || dictState === 'downloading') ? d.dict : undefined,
         key: session.id
       });
-      rulesRev = session.rev;
+      shownRules = { rev: session.rev, settings: session.settings };
 
       const connected = s.link.status === 'connected';
       const ready = !!(s.me && session.ready[s.me]);
@@ -222,9 +222,9 @@ export function createGameOver(a: AppActions): OverlayView {
   const rematchLabel = h('span', {}, 'Rematch');
   // Set while the authority's dictionary for the next game failed to download: the button retries it instead.
   let retry: DictKey | null = null;
-  // The session rev the rules line was last shown for: Rematch consents to those rules, not to a state not yet on screen.
-  let rulesRev: number | undefined;
-  const rematch = h('button', { class: 'play', onclick: () => (retry ? a.downloadDict(retry) : a.rematch(rulesRev)) }, icon('again'), rematchLabel);
+  // The session rev and rules the rules line last showed: Rematch consents to those rules, not to a state not yet on screen.
+  let shownRules: { rev: number; settings: SessionSettings } | undefined;
+  const rematch = h('button', { class: 'play', onclick: () => (retry ? a.downloadDict(retry) : a.rematch(shownRules)) }, icon('again'), rematchLabel);
   const { el, section } = stage(
     'Game over',
     'dialog',
@@ -339,7 +339,7 @@ export function createGameOver(a: AppActions): OverlayView {
       if (session) {
         rules.update(session.settings, { edit: authority, dict: d && (authority || dictState === 'downloading') ? d.dict : undefined, key: session.id });
       }
-      rulesRev = session?.rev;
+      shownRules = session ? { rev: session.rev, settings: session.settings } : undefined;
 
       const mine = !!(s.me && session?.rematch[s.me]);
       const theirs = !!(s.opponent && session?.rematch[s.opponent]);

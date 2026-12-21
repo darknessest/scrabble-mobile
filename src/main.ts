@@ -67,8 +67,11 @@ const app = createApp({
   },
 });
 
-// A join link opened in a tab (or installed app window) that already runs the app only changes the hash.
-addEventListener('hashchange', () => {
+// A join link opened in a tab (or installed app window) that already runs the app only changes the hash. An event the URL has
+// moved on from since is history traversal, never a join: mountUi rewrites a stale overlay entry it steps forward onto to the
+// URL of the entry below before this runs, and a join link's own event always finds its URL current.
+addEventListener('hashchange', (e) => {
+  if (e.newURL !== location.href) return;
   const room = roomFromLocation();
   if (room) app.actions.join(room);
 });

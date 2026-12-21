@@ -43,10 +43,11 @@ export type ClientIntent =
   | { type: 'action'; moveNumber: number; action: Exclude<Action, { type: 'timeout' }> }
   /**
    * rev: the SessionInfo.rev the guest was shown; the host ignores a ready or rematch older than its last rules change.
-   * A missing rev (an older build) is accepted.
+   * rules: the rules the guest was shown; the host ignores consent to any other rules (a rev alone is re-issued after a host
+   * restart that lost its last save). A missing rev or rules (an older build) is accepted.
    */
-  | { type: 'ready'; rev?: number }
-  | { type: 'rematch'; rev?: number };
+  | { type: 'ready'; rev?: number; rules?: SessionSettings }
+  | { type: 'rematch'; rev?: number; rules?: SessionSettings };
 
 export type ClientMessage =
   | { t: 'hello'; v: typeof PROTOCOL_VERSION; name: string; sessionId: string | null }

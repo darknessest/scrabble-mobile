@@ -78,8 +78,9 @@ the exports listed below.
   ordered, so there is no sequencing, acknowledgement or retry layer. Every host change is broadcast as a full redacted `state` with a
   monotonic `session.rev`. Clock values are relative durations. The host attributes every client message to the session's remote
   player; there are no player ids on the wire.
-  The `ready` and `rematch` intents carry the `session.rev` the guest was shown; the host ignores one older than its last rules
-  change, so a tap made against rules the host has since changed never counts as agreement (a missing rev, from an older build, is
+  The `ready` and `rematch` intents carry the `session.rev` and the rules the guest was shown; the host ignores one older than its
+  last rules change or for rules other than its current ones (revs are re-issued after a host restart that lost its last save), so
+  a tap made against rules the host has since changed never counts as agreement (a missing rev or rules, from an older build, is
   accepted).
 - `peer.ts`: `PeerLink { status, send, onMessage, onStatus, close }`.
   - `createRelayLink({ relayUrl, room, role, token, iceServers })`: WebSocket signaling through the relay, trickle ICE, automatic ICE

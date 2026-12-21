@@ -130,11 +130,11 @@ export interface AppActions {
    */
   setSessionSettings(patch: Partial<SessionSettings>): void;
   /**
-   * rev: the session.rev of the rules this player was shown (the host ignores consent to rules that changed since). A client
-   * sends it, falling back to the current session.rev when omitted; the authority's own Ready and Rematch ignore it.
+   * shown: the session.rev and rules this player was shown (the host ignores consent to rules that changed since). A client
+   * sends both, falling back to the current session when omitted; the authority's own Ready and Rematch ignore it.
    */
-  ready(rev?: number): void;
-  rematch(rev?: number): void;
+  ready(shown?: { rev: number; settings: SessionSettings }): void;
+  rematch(shown?: { rev: number; settings: SessionSettings }): void;
   reconnect(): void;
 
   // chrome

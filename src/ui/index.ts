@@ -41,8 +41,13 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
   // same URL keeps the entry's state, so the marker survives a Resync (and main.ts restores it after a reload's rejoin); a
   // reload with the marker still on the current entry adopts it, so the first render pops it (or keeps it for an overlay
   // already open) instead of leaving a second entry for the same URL. After a reload that pop may load the entry below afresh.
+  // A popped entry stays as a forward entry with its old URL, while a leaving action may rewrite the entry below (Leave clears
+  // the room hash, a join names one): restHref follows that plain entry's URL, so a step forward onto the stale entry takes
+  // that URL before stepping back over it. The back then changes no hash, and the hashchange of the step forward finds the
+  // URL moved on (main.ts ignores it).
   let entry = 0; // id of our entry while it is the current one
   let entryHref = '';
+  let restHref = location.href; // URL of the plain entry under our entries; a marked entry at mount sits above the same URL
   let seq = 0;
   let skipPops = 0; // pops caused by our own history.back()
   let afterPop: (() => void) | null = null;
@@ -67,12 +72,19 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     }
   }
 
+  /** On a plain entry with no back of ours on its way: remember its URL (renders follow every showRoom rewrite). */
+  function noteRest(): void {
+    if (!skipPops && !ourEntry()) restHref = location.href;
+  }
+
   function syncHistory(s: AppState): void {
     if (skipPops) return; // a back is on its way; the popstate handler syncs again when it lands
+    noteRest();
     const open = overlayOpen(s);
     if (open && !entry) {
       try {
         const id = ++seq;
+        restHref = location.href;
         history.pushState({ [OVERLAY]: id }, '', location.href);
         entry = id;
         entryHref = location.href;
@@ -139,13 +151,22 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
       // instead (a hash navigation); the hashchange handler owns that.
       const href = entryHref;
       entry = 0;
-      if (location.href !== href) return;
+      if (location.href !== href) return noteRest();
       closeTop();
       syncHistory(app.getState()); // still open (a scanner closed over the Join screen): a fresh entry
       return;
     }
-    // Forward onto an old overlay entry with nothing open: step back over it.
-    if (ourEntry(e.state) && !overlayOpen(app.getState())) back();
+    if (!ourEntry(e.state) || overlayOpen(app.getState())) return noteRest();
+    // Forward onto an old overlay entry with nothing open: step back over it. If the entry below was rewritten since, take its
+    // URL first, so the pop changes no hash, and the hashchange this step queued (fired after popstate) reads that URL too.
+    if (location.href !== restHref) {
+      try {
+        history.replaceState(e.state, '', restHref);
+      } catch {
+        // ignore: a browser throttling replaceState leaves the stale URL, and the hashchange for this step may then join it
+      }
+    }
+    back();
   });
   // A reload while a sheet was open restores our marker on the current entry, above an entry with the same URL: adopt it, so
   // the first render pops it (no hashchange; a browser that loads that entry afresh finds it unmarked) or keeps it for an

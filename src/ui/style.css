@@ -413,7 +413,8 @@ details[open] > summary .chev { transform: rotate(180deg); }
 .sub { color: var(--ink-2); font-weight: 600; }
 .sub:empty { display: none; }
 /* Short screens (landscape phones): the two-player result (crown, winner, reason, finals with adjustments, stats, rules, actions)
-   needs about 460 px at the sizes above; compacted about 290 px plus the safe-area insets (311 px with an iPhone's 21 px landscape inset), so it fits 320 px. */
+   needs about 460 px at the sizes above; compacted about 298 px plus the safe-area insets (319 px with an iPhone's 21 px landscape inset), so it fits 320 px.
+   The rules chips keep their 44 px touch height; a stack that still overflows scrolls. */
 @media (max-height: 500px) {
   .stage { gap: 6px; padding-top: calc(var(--st) + 8px); padding-bottom: calc(var(--sb) + 8px); }
   .stage .crown { width: 32px; height: 32px; }
@@ -422,8 +423,6 @@ details[open] > summary .chev { transform: rotate(180deg); }
   .stage .fp { font-size: 13px; }
   .stage .fp b { font-size: 24px; line-height: 1.1; }
   .stage .fp small { font-size: 12px; }
-  .stage .rc { height: 36px; }
-  .stage .rc .dbar { bottom: -5px; }
   .stage .acts { margin-top: 0; }
   .stage .play, .stage .ghostbtn { height: 44px; }
 }
