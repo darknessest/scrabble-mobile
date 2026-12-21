@@ -9,6 +9,21 @@ import { decodeSdp, encodeSdp } from './sdpCodec';
 
 const DEFAULT_ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.cloudflare.com:3478' }];
 
+// Hidden test setting: opening the app with `?ice=relay` makes this device's relay links use relayed (TURN) paths only,
+// so the TURN escalation can be tried on devices that would otherwise connect directly. It sticks until `?ice=all`.
+// Read once at load, before a join link rewrites the URL.
+const ICE_POLICY_KEY = 'scrabble.icePolicy';
+const RELAY_ONLY = (() => {
+  try {
+    const wanted = new URLSearchParams(location.search).get('ice');
+    if (wanted === 'relay') localStorage.setItem(ICE_POLICY_KEY, 'relay');
+    else if (wanted === 'all') localStorage.removeItem(ICE_POLICY_KEY);
+    return localStorage.getItem(ICE_POLICY_KEY) === 'relay';
+  } catch {
+    return false;
+  }
+})();
+
 const CHANNEL_LABEL = 'game';
 const GATHER_CAP_MS = 3000;
 const ICE_GRACE_MS = 6000; // 'disconnected' often recovers by itself
@@ -466,13 +481,15 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
   function newPc(id: string): RTCPeerConnection {
     closePc();
     turnRestartDue = false; // gathers with the newest servers
+    const iceTransportPolicy: RTCIceTransportPolicy = RELAY_ONLY ? 'relay' : 'all';
+    if (RELAY_ONLY) log('relay-only ICE (test setting)');
     let next: RTCPeerConnection;
     try {
-      next = new RTCPeerConnection({ iceServers });
+      next = new RTCPeerConnection({ iceServers, iceTransportPolicy });
     } catch (err) {
       log(`unusable ICE servers, back to the defaults: ${String(err)}`);
       iceServers = DEFAULT_ICE_SERVERS;
-      next = new RTCPeerConnection({ iceServers });
+      next = new RTCPeerConnection({ iceServers, iceTransportPolicy });
     }
     pc = next;
     pcId = id;
