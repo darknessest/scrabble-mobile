@@ -49,8 +49,8 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
   // URL moved on (main.ts ignores it). A link followed while an overlay was open (a join link over the Join screen) leaves our
   // entry behind with the link's entry ahead of it: arrivals there alternate, Back from the link stepping back over it as over
   // any stale entry (so Leave still rewrites the plain entry below) and Forward from below stepping on to the link. A jump of
-  // several entries across it (or a reload on the link before the first Back) can put the alternation one step out: that
-  // arrival steps the wrong way once, never loops, and never rejoins a room left with Leave.
+  // several entries across it puts the alternation one step out (that arrival steps the wrong way once); a reload on the link
+  // before the first Back forgets the entry, so Forward bounces off it as before. Neither loops or rejoins a room left with Leave.
   let entry = 0; // id of our entry while it is the current one
   let entryHref = '';
   let restHref = location.href; // URL of the plain entry under our entries; a marked entry at mount sits above the same URL
