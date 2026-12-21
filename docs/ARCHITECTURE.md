@@ -106,6 +106,9 @@ the exports listed below.
 - ICE servers default to `stun:stun.cloudflare.com:3478`. TURN servers come only from the relay, on request; a room that has them
   re-sends them to a re-joining socket and renews them while both players stay, and the host restarts ICE onto renewed ones when
   its connection runs through TURN. Manual mode also works with no internet at all (host candidates on the LAN).
+- Hidden test setting: a page opened with `?ice=relay` makes its relay links relay-only (`iceTransportPolicy: 'relay'`), so
+  the TURN path can be tried between devices that would otherwise connect directly. It applies to the first relay room that page
+  opens (and its reconnects), is never stored, and does not affect manual links.
 
 ## App and view (src/app, src/ui)
 

@@ -9,6 +9,25 @@ import { decodeSdp, encodeSdp } from './sdpCodec';
 
 const DEFAULT_ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.cloudflare.com:3478' }];
 
+// Hidden test setting: a page opened with `?ice=relay` makes its relay links use relayed (TURN) paths only, so the TURN
+// escalation can be tried on devices that would otherwise connect directly. It applies to the first relay room the page
+// opens (and that room's reconnects) and is never stored, so a crafted link cannot leave a device on TURN for other games.
+// Read at load, before a join link rewrites the URL.
+const RELAY_ONLY = (() => {
+  try {
+    return new URLSearchParams(location.search).get('ice') === 'relay';
+  } catch {
+    return false;
+  }
+})();
+let relayOnlyRoom: string | undefined;
+
+function relayOnlyFor(room: string): boolean {
+  if (!RELAY_ONLY) return false;
+  relayOnlyRoom ??= room;
+  return relayOnlyRoom === room;
+}
+
 const CHANNEL_LABEL = 'game';
 const GATHER_CAP_MS = 3000;
 const ICE_GRACE_MS = 6000; // 'disconnected' often recovers by itself
@@ -296,6 +315,7 @@ const TURN_WAIT_MS = 8_000; // for the relay's answer to a TURN request
 export function createRelayLink(options: RelayLinkOptions): PeerLink {
   const { role } = options;
   let iceServers = options.iceServers ?? DEFAULT_ICE_SERVERS;
+  const relayOnly = relayOnlyFor(options.room);
   const log = prefixed(options.log, `relay ${role}`);
   const base = options.relayUrl.replace(/^http/, 'ws').replace(/\/+$/, '');
   const url = `${base}/room/${encodeURIComponent(options.room)}?role=${role}&token=${encodeURIComponent(options.token)}`;
@@ -466,13 +486,15 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
   function newPc(id: string): RTCPeerConnection {
     closePc();
     turnRestartDue = false; // gathers with the newest servers
+    const iceTransportPolicy: RTCIceTransportPolicy = relayOnly ? 'relay' : 'all';
+    if (relayOnly) log('relay-only ICE (test setting)');
     let next: RTCPeerConnection;
     try {
-      next = new RTCPeerConnection({ iceServers });
+      next = new RTCPeerConnection({ iceServers, iceTransportPolicy });
     } catch (err) {
       log(`unusable ICE servers, back to the defaults: ${String(err)}`);
       iceServers = DEFAULT_ICE_SERVERS;
-      next = new RTCPeerConnection({ iceServers });
+      next = new RTCPeerConnection({ iceServers, iceTransportPolicy });
     }
     pc = next;
     pcId = id;
