@@ -23,6 +23,8 @@ export interface UiApp {
 
 /** Marks the history entry pushed while a sheet or the Join screen is open, so Back closes it instead of leaving the app. */
 const OVERLAY = 'scrabbleOverlay';
+/** On an overlay entry a link navigated away from: true when the next arrival comes from below (Forward goes on to the link). */
+const AHEAD = 'scrabbleAhead';
 const TURN_MARK = '● ';
 
 const twoPlayerTurn = (s: AppState) =>
@@ -44,7 +46,11 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
   // A popped entry stays as a forward entry with its old URL, while a leaving action may rewrite the entry below (Leave clears
   // the room hash, a join names one): restHref follows that plain entry's URL, so a step forward onto the stale entry takes
   // that URL before stepping back over it. The back then changes no hash, and the hashchange of the step forward finds the
-  // URL moved on (main.ts ignores it).
+  // URL moved on (main.ts ignores it). A link followed while an overlay was open (a join link over the Join screen) leaves our
+  // entry behind with the link's entry ahead of it: arrivals there alternate, Back from the link stepping back over it as over
+  // any stale entry (so Leave still rewrites the plain entry below) and Forward from below stepping on to the link. A jump of
+  // several entries across it (or a reload on the link before the first Back) can put the alternation one step out: that
+  // arrival steps the wrong way once, never loops, and never rejoins a room left with Leave.
   let entry = 0; // id of our entry while it is the current one
   let entryHref = '';
   let restHref = location.href; // URL of the plain entry under our entries; a marked entry at mount sits above the same URL
@@ -52,6 +58,7 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
   let skipPops = 0; // pops caused by our own history.back()
   let afterPop: (() => void) | null = null;
   let afterPopTimer = 0;
+  const leftBehind = new Set<number>(); // ids of our entries a link navigated away from
 
   const ourEntry = (st: unknown = history.state) =>
     !!st && typeof st === 'object' && (st as Record<string, unknown>)[OVERLAY] !== undefined;
@@ -150,18 +157,38 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
       // Back (Android back, browser back, an edge swipe) took our entry off the top. A new URL means a join link arrived
       // instead (a hash navigation); the hashchange handler owns that.
       const href = entryHref;
+      const id = entry;
       entry = 0;
-      if (location.href !== href) return noteRest();
+      if (location.href !== href) {
+        leftBehind.add(id);
+        return noteRest();
+      }
       closeTop();
       syncHistory(app.getState()); // still open (a scanner closed over the Join screen): a fresh entry
       return;
     }
     if (!ourEntry(e.state) || overlayOpen(app.getState())) return noteRest();
-    // Forward onto an old overlay entry with nothing open: step back over it. If the entry below was rewritten since, take its
-    // URL first, so the pop changes no hash, and the hashchange this step queued (fired after popstate) reads that URL too.
-    if (location.href !== restHref) {
+    const st = e.state as Record<string, unknown>;
+    if (st[AHEAD] === true) {
+      // Forward from below onto an entry a link left behind: go on to the link. The entry takes the URL below first, so this
+      // step's hashchange is stale and the join runs on the link's own entry, as without ours (a join run here would replace
+      // our marker and leave a plain copy of the link's URL below it, which a later Leave would not rewrite).
       try {
-        history.replaceState(e.state, '', restHref);
+        history.replaceState({ ...st, [AHEAD]: false }, '', restHref);
+      } catch {
+        // ignore: the next arrival goes forward again
+      }
+      history.forward();
+      return;
+    }
+    const id = st[OVERLAY];
+    const ahead = st[AHEAD] === false || (typeof id === 'number' && leftBehind.delete(id));
+    // Forward onto an old overlay entry with nothing open, or Back onto one a link left behind: step back over it. If the entry
+    // below was rewritten since, take its URL first, so the pop changes no hash, and the hashchange this step queued (fired
+    // after popstate) reads that URL too.
+    if (ahead || location.href !== restHref) {
+      try {
+        history.replaceState(ahead ? { ...st, [AHEAD]: true } : st, '', restHref);
       } catch {
         // ignore: a browser throttling replaceState leaves the stale URL, and the hashchange for this step may then join it
       }

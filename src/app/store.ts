@@ -53,6 +53,8 @@ const idlePair = (relayAvailable: boolean): PairState => ({
 });
 
 const flags = (players: PlayerId[], on: boolean) => Object.fromEntries(players.map((p) => [p, on]));
+// Every player's own flag, so a map missing a player (a migrated legacy save has an empty rematch map) is not agreement.
+const everyone = (players: PlayerId[], marks: Record<PlayerId, boolean>) => players.every((p) => marks[p]);
 
 /** Identifies one turn of one game; the turn clock is re-armed whenever it changes. */
 const turnKey = (g: Pick<GameState, 'sessionId' | 'moveNumber' | 'ended'>, started: boolean) =>
@@ -65,6 +67,20 @@ const sameRules = (a: SessionSettings, b: SessionSettings) =>
   a.minWordLength === b.minWordLength &&
   a.timer.enabled === b.timer.enabled &&
   a.timer.seconds === b.timer.seconds;
+// The shape of rules a guest echoes back, taken as they are: a resumed legacy save can hold values the sanitizer would clamp.
+const isSettings = (x: unknown): x is SessionSettings => {
+  if (!x || typeof x !== 'object') return false;
+  const { language, ruVariant, minWordLength, timer } = x as Record<string, unknown>;
+  if (!timer || typeof timer !== 'object') return false;
+  const { enabled, seconds } = timer as Record<string, unknown>;
+  return (
+    (language === 'en' || language === 'ru') &&
+    (ruVariant === 'full' || ruVariant === 'strict') &&
+    typeof minWordLength === 'number' &&
+    typeof enabled === 'boolean' &&
+    typeof seconds === 'number'
+  );
+};
 
 function savedSummary(snap: Snapshot | null): AppState['saved'] {
   const g = snap && (snap.game ?? snap.view);
@@ -446,7 +462,7 @@ export function createApp(deps: AppDeps): App {
       rematch[me] = false;
       if (player === me) return;
     }
-    if (!Object.values(rematch).every(Boolean)) return commit({ rematch });
+    if (!everyone(game.players, rematch)) return commit({ rematch });
     // Everyone agreed: same players, the session's (possibly changed) settings, a new session id, no ready gate.
     const id = newId();
     const { language, minWordLength } = s.settings;
@@ -637,11 +653,10 @@ export function createApp(deps: AppDeps): App {
       const { rev, rules } = intent;
       const issued = typeof rev === 'number' && Number.isSafeInteger(rev) && rev >= rulesRev && rev <= (state.session?.rev ?? 0);
       if (rev !== undefined && !issued) return log(`ignored ${intent.type} for rev ${String(rev)}`);
-      // Revs are re-issued after a restart that lost the last save, so the rules shown must match too. Omitted rules count.
-      // Both sides are sanitized: a resumed legacy save can hold settings the guest echoes back raw.
+      // Revs are re-issued after a restart that lost the last save, so the rules shown must match too, exactly as the guest
+      // echoes them (never clamped: the game enforces the stored values). Omitted rules count.
       const current = state.session?.settings;
-      const shown = rules && typeof rules === 'object' ? sanitizeSettings(rules) : null;
-      if (rules !== undefined && !(shown && current && sameRules(shown, sanitizeSettings(current)))) {
+      if (rules !== undefined && !(isSettings(rules) && current && sameRules(rules, current))) {
         return log(`ignored ${intent.type} for other rules`);
       }
       return intent.type === 'ready' ? markReady(opponent) : markRematch(opponent);
@@ -926,7 +941,7 @@ export function createApp(deps: AppDeps): App {
       const me = state.me;
       if (!game || !s || !me) return;
       const beforeStart = state.role === 'host' && !s.started && state.clock.startsAt === null && !game.ended && game.moveNumber === 0;
-      const afterEnd = isAuthority() && !!game.ended && !Object.values(s.rematch).every(Boolean);
+      const afterEnd = isAuthority() && !!game.ended && !everyone(game.players, s.rematch);
       if (!beforeStart && !afterEnd) return;
       const prev = s.settings;
       const settings = sanitizeSettings({ ...prev, ...patch, timer: { ...prev.timer, ...patch.timer } });

@@ -30,8 +30,9 @@ never re-rendered (an incoming state must not close an open picker).
 - **Host's Ready waits for the host's dictionary** (the host judges every word; without it every move fails `no_dictionary`).
   While it downloads, a gold bar runs under the tile-set chip and Ready is disabled. On a download error Ready reads "Retry" and
   retries the download. The guest's Ready never waits for a dictionary.
-- **Stale consent**: the guest's ready intent carries the session `rev` it was shown; the host ignores a ready older than its last
-  rules change. Missing `rev` is accepted (older builds behave as before; `PROTOCOL_VERSION` stays 2).
+- **Stale consent**: the guest's ready and rematch intents carry the session `rev` and the rules it was shown; the host ignores one
+  older than its last rules change or for rules other than its current ones (a host restart that lost its last save re-issues
+  revs). Missing `rev` or rules are accepted (older builds behave as before; `PROTOCOL_VERSION` stays 2).
 - **Before Go the rack shows seven empty wells**, so a provisional or re-dealt rack never flashes behind the scrim. At Go the hand is
   dealt with the deal animation.
 - **Between games**: the game-over stage shows the rules line too. The host (or the solo player) can change it before Rematch /
@@ -117,4 +118,4 @@ breakdown popover and best-move hindsight, a first-run gesture hint.
   to the views that animate (`game`, `ready`, `over`).
 - Gestures play their cue at the call site (`fx('pick')` from the drag lift hook, `fx('place')` after an accepted placement, etc.).
 - Time cues come from the existing frame ticks (countdown digits, last 10 s).
-- The store changes only for the lobby (`setSessionSettings`, the ready `rev`).
+- The store changes only for the lobby (`setSessionSettings`, the `rev` and rules the ready and rematch intents carry).
