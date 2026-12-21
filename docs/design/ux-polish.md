@@ -47,10 +47,11 @@ remembers. `markRematch` builds the next game from `session.settings`.
 ## 2. Motion
 
 Timing tokens live in `src/ui/motion.ts` (`T`) and CSS custom properties: ease-out `cubic-bezier(.2,.8,.2,1)`, ease-in
-`cubic-bezier(.4,0,1,1)`. Everything is transform/opacity only, 120–320 ms, never blocks input, and animates individual `translate` /
-`scale` properties so the existing transforms on `.rt.sel`, `.rt.x`, `.tile.pend` and `.fly` keep working. One-shot classes remove
-themselves on `animationend` or a timeout fallback. Under reduced motion, movement becomes a 120 ms opacity fade (durations of 1 ms
-keep `animationend` firing); infinite pulses become static; the spinner keeps spinning.
+`cubic-bezier(.4,0,1,1)`, fly `cubic-bezier(.45,0,.2,1)`. Everything is transform/opacity only, 120–320 ms (the score flight
+440 ms), never blocks input, and animates individual `translate` / `scale` properties so the existing transforms on `.rt.sel`,
+`.rt.x`, `.tile.pend` and `.fly` keep working. One-shot classes remove themselves on `animationend` or a timeout fallback. Under
+reduced motion, movement becomes a 120 ms opacity fade (durations of 1 ms keep `animationend` firing); infinite pulses become
+static; the spinner keeps spinning.
 
 | Moment | Motion |
 | --- | --- |
@@ -61,7 +62,7 @@ keep `animationend` firing); infinite pulses become static; the spinner keeps sp
 | Recall | Tiles glide from their board cells back into their rack slots, 200 ms, 25 ms stagger. |
 | Your move accepted | Tiles stamp (1 → 1.05 → 1, 150 ms, 35 ms stagger in reading order) and take the last-move face. |
 | Opponent's move | Tiles drop in (scale 1.2 → 1, opacity from 0 or from the ghost's), 180 ms, 60 ms stagger. |
-| Score | A `+N` chip rises from the word's last tile and fades (≈800 ms); the plaque score counts up (380 ms) and bumps. Screen readers get the final value at once. Bingo: gold chip plus a light sheen across the seven tiles. No overlay text, no confetti, no flight across the board. |
+| Score | A `+N` chip pops on the word's last tile (120 ms). With **Score flight** on (the default) it holds there to be read (200 ms), then flies to the scorer's plaque score (my word to mine, the opponent's to theirs): 440 ms, ease-in-out, drawing in to 80 % (never taller than the score) and dissolving into it over the last 160 ms. The plaque counts up (380 ms) and bumps, and its last-turn line changes, as the chip lands, not before: 1.2–1.45 s from stamp to bump for my words, up to 1.6 s for a seven-tile word of the opponent's. Several moves in one render each fly, 160 ms apart. The chip flies as a copy in a fixed layer above the board and plaques (no pointer events, measured at flight start); a hidden tab, a resize or rotation mid-flight, reduced motion switched on, a sheet, leaving the game or a new game lands every flight at once. With the switch off or under reduced motion, as before: the chip rises in place and fades (≈800 ms; reduced motion: still, then fades) and the plaque counts up at once. Screen readers get the final value at once. Bingo: gold chip (in flight too) plus a light sheen across the seven tiles. No overlay text, no confetti, no sound of its own. |
 | Live score badge | Re-pops when its value changes while building a word. |
 | Invalid Play | Pending tiles shake (±3 px, 280 ms). |
 | Turn change | The plaque underline draws from the outer edge (220 ms). Pass / exchange / timeout show a small icon rising from that player's plaque. |
@@ -77,7 +78,8 @@ keep `animationend` firing); infinite pulses become static; the spinner keeps sp
 - **Synthesized in code** (Web Audio): wood-block voices (filtered noise transient plus decaying inharmonic sine modes) rendered
   into AudioBuffers once, played with ±4 % rate and ±1.5 dB jitter so repeats never sound mechanical. Zero asset bytes, works
   offline, no precache change. Musical notes only for bingo and game end.
-- **Default on**, one **Sound** switch in the Menu (reachable from Home and the game), remembered per device. Levels are soft.
+- **Default off** (sounds are optional: a fresh install is silent), one **Sound** switch in the Menu (reachable from Home and the
+  game), remembered per device. Levels are soft.
 - `navigator.audioSession.type = 'ambient'` (when present) before creating the context, so iOS mixes with music and obeys the
   silent switch. The context is created/resumed only on real activation events (`pointerup`, `touchend`, `click`, `keydown`; a touch
   `pointerdown` does not count), resumed whenever it is not running, suspended while the page is hidden. Turning Sound on plays a
@@ -88,6 +90,10 @@ keep `animationend` firing); infinite pulses become static; the spinner keeps sp
 - **Vibration** switch (default on) only where `navigator.vibrate` exists (Android): short pulses for place, commit, reveal-to-your-
   turn, invalid, bingo, Go, low time, win. iOS has no vibrate API; the Menu's switches are real `<input type=checkbox switch>`
   elements, so iOS 18+ gives the system haptic on them. The hidden-switch trick is not used.
+- **Score flight** switch (default on), after Sound and Vibration in the Menu, remembered per device and never sent to the other
+  player: the score chip flies to the plaque (section 2). Under `prefers-reduced-motion` it shows off and disabled, with a muted
+  "Off with reduced motion" under its label (also the switch's description for screen readers); the stored choice is kept, so
+  turning reduced motion off brings it back. The Menu follows the setting live, even while open.
 
 ## 4. Native niceties
 
@@ -105,17 +111,22 @@ keep `animationend` firing); infinite pulses become static; the spinner keeps sp
 
 ## 5. Left out on purpose
 
-Score chip flying across the board to the scoreboard (the panel split on it; the in-place chip plus count-up says the same where the
-eye already is), BINGO overlay text and confetti, a chime on every move, sound themes, sampled audio (fallback if synthesis sounds
-cheap on hardware; same API), the iOS hidden-switch haptic trick, rules chips on the Pair screen, a guest "suggest rules" intent,
-View Transitions, a live parting gap in the rack while dragging, a drag loupe, emoji reactions, local notifications, a score
-breakdown popover and best-move hindsight, a first-run gesture hint.
+BINGO overlay text and confetti, a chime on every move, sound themes, sampled audio (fallback if synthesis sounds cheap on hardware;
+same API), the iOS hidden-switch haptic trick, rules chips on the Pair screen, a guest "suggest rules" intent, View Transitions, a
+live parting gap in the rack while dragging, a drag loupe, emoji reactions, local notifications, a score breakdown popover and
+best-move hindsight, a first-run gesture hint.
+
+The score chip flying to the scoreboard was left out of the first design (the panel split on it: the in-place chip plus count-up
+says the same where the eye already is). It is now in, as the player's choice: the **Score flight** switch, on by default and off
+under reduced motion (sections 2 and 3).
 
 ## 6. Architecture
 
 - `src/ui/events.ts`: `diffEvents(prev, next): UiEvent[]`, a pure diff of consecutive AppStates (nothing on the first render or a
   role change except a silent deal). `src/ui/index.ts` computes it once per render and passes it to `fx.handle` (sound, haptics) and
   to the views that animate (`game`, `ready`, `over`).
+- `src/ui/flight.ts` flies the score chip in a fixed layer of the game screen. `board.update` returns the flights it started, so
+  `game.ts` holds each plaque's count-up until the board reports that chip's landing (a lost one is released after 3 s).
 - Gestures play their cue at the call site (`fx('pick')` from the drag lift hook, `fx('place')` after an accepted placement, etc.).
 - Time cues come from the existing frame ticks (countdown digits, last 10 s).
 - The store changes only for the lobby (`setSessionSettings`, the `rev` and rules the ready and rematch intents carry).

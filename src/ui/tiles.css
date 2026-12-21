@@ -79,6 +79,15 @@
   to { opacity: 0; translate: 0 calc(-1 * max(10px, 2.4cqw)); }
 }
 
+/* Score flight (the Menu's switch, on by default): the chip pops the same way and stays; flight.ts then lifts a copy of it into
+   the fixed layer below, flies it to the scorer's plaque and removes both. --chip-pop comes from T.dur.pop (board.ts). */
+.gain.flight { animation: tGainPop var(--chip-pop, 120ms) var(--ease-out) var(--gd, 0ms) both; }
+@keyframes tGainPop { from { scale: 0.6; opacity: 0; } }
+/* The layer spans the viewport above the board and the plaques (below sheets and the dragged tile) and never takes a pointer.
+   The copy is sized in px from the chip (its cqw sizes mean nothing out here) and animated by WAAPI from its centre. */
+.flights { position: fixed; inset: 0; z-index: 10; overflow: hidden; pointer-events: none; }
+.flights > .gain { left: 0; top: 0; display: grid; place-items: center; padding: 0; transform-origin: 50% 50%; animation: none !important; }
+
 /* Reduced motion (on top of the global 1 ms rule in style.css): tiles that appear fade in over 120 ms with no stagger, and the
    gain chip stays put for a moment, then fades. The fades keep the keyframe names (redefined here; the later @keyframes wins),
    because motion.once() waits for that named animation to end and would otherwise fall back to its timer. */

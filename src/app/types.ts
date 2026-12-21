@@ -86,6 +86,8 @@ export interface AppState {
     timer: { enabled: boolean; seconds: number };
     sound: boolean;
     haptics: boolean;
+    /** The '+N' chip flies to the scorer's plaque (off under reduced motion, whatever this says). A device preference only. */
+    scoreFlight: boolean;
   };
 }
 

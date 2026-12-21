@@ -36,7 +36,8 @@ const PATHS = {
   list: '<path d="M9 6.5h11M9 12h11M9 17.5h11M4.5 6.5h.5M4.5 12h.5M4.5 17.5h.5"/>',
   download: '<path d="M12 3.5v11m-4.5-4.5 4.5 4.5 4.5-4.5M5 19.5h14"/>',
   speaker: '<path d="M4 9.5h3.5l5-4v13l-5-4H4z"/><path d="M16 9.2a4 4 0 0 1 0 5.6M18.6 6.6a7.6 7.6 0 0 1 0 10.8"/>',
-  vibrate: '<rect x="8" y="3.5" width="8" height="17" rx="2"/><path d="M4.8 8.5v7M19.2 8.5v7M2 10.5v3M22 10.5v3"/>'
+  vibrate: '<rect x="8" y="3.5" width="8" height="17" rx="2"/><path d="M4.8 8.5v7M19.2 8.5v7M2 10.5v3M22 10.5v3"/>',
+  flight: '<path d="M7 14.5v6M4 17.5h6M11.5 13.5C13 9.2 15.6 6.6 19.5 5.5M15.9 3.7l3.6 1.8-2.4 3.2"/>'
 } as const;
 
 export type IconName = keyof typeof PATHS;

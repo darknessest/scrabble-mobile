@@ -18,8 +18,9 @@ export function sanitizePrefs(raw: unknown): Prefs {
       enabled: typeof t.enabled === 'boolean' ? t.enabled : true,
       seconds: clampInt(t.seconds, 60, 600, 300),
     },
-    sound: typeof p.sound === 'boolean' ? p.sound : true,
+    sound: typeof p.sound === 'boolean' ? p.sound : false, // opt-in: a fresh install is silent until Sound is switched on
     haptics: typeof p.haptics === 'boolean' ? p.haptics : true,
+    scoreFlight: typeof p.scoreFlight === 'boolean' ? p.scoreFlight : true,
   };
 }
 

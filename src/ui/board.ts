@@ -1,10 +1,11 @@
 import type { AppState } from '../app/types';
 import { BOARD_SIZE, CENTER, PREMIUMS } from '../core/board';
-import type { Premium } from '../core/types';
+import type { PlayerId, Premium } from '../core/types';
 import { h, text } from './dom';
 import type { UiEvent } from './events';
+import { canFly, type Flights } from './flight';
 import { cellName } from './format';
-import { once, T } from './motion';
+import { once, reduced, T } from './motion';
 
 const N = BOARD_SIZE;
 const START = CENTER * N + CENTER;
@@ -51,9 +52,26 @@ interface Cell {
   key: string;
 }
 
+/** A score flight update() started: the plaque it flies to holds its count-up until `landed` reports it. */
+export interface Launch {
+  session: string;
+  player: PlayerId;
+  score: number;
+}
+
+/** The score flight's ends that the game screen owns: the plaques, and the layer the chips fly in. */
+export interface FlightHooks {
+  flights: Flights;
+  /** The score a move by `player` flies to; null when that plaque is not on screen (the chip then rises in place). */
+  target(player: PlayerId): HTMLElement | null;
+  /** A launch reached its score, or was settled early: its plaque counts up now. Called exactly once per launch. */
+  landed(launch: Launch): void;
+}
+
 export interface BoardView {
   zone: HTMLElement;
-  update(s: AppState, ev?: UiEvent[]): void;
+  /** Patches the board and plays this render's events; returns the score flights it started (one per move that flies). */
+  update(s: AppState, ev?: UiEvent[]): Launch[];
   /** Viewport rects of the pending (placed, uncommitted) tiles, keyed by tile id; read before a recall. */
   tileRects(s: AppState): Map<string, DOMRect>;
   /** Shakes the pending tiles (an invalid Play). */
@@ -62,18 +80,24 @@ export interface BoardView {
   cellAt(target: Element | null): { x: number; y: number; btn: HTMLButtonElement } | null;
 }
 
-/** The 225 cells are built once; update() patches only cells whose look changed. */
-export function createBoard(onCell: (x: number, y: number) => void): BoardView {
+/**
+ * The 225 cells are built once; update() patches only cells whose look changed. With `fly`, a played word's chip flies to the
+ * scorer's plaque while the Score flight switch is on (and motion is not reduced); otherwise it rises in place.
+ */
+export function createBoard(onCell: (x: number, y: number) => void, fly?: FlightHooks): BoardView {
   const grid = h('div', { class: 'board', role: 'group', 'aria-label': 'Board' });
   // The keyframes in tiles.css stagger by --i times these, so sound (fx) can schedule clacks on the same grid.
   grid.style.setProperty('--stg-stamp', `${T.stagger.stamp}ms`);
   grid.style.setProperty('--stg-reveal', `${T.stagger.reveal}ms`);
   grid.style.setProperty('--stg-sheen', `${T.stagger.sheen}ms`);
+  grid.style.setProperty('--chip-pop', `${T.dur.pop}ms`);
   const zone = h('div', { class: 'zone' }, grid);
   const badge = h('span', { class: 'badge', 'aria-hidden': 'true' });
   const cells: Cell[] = [];
   /** Cells that showed the opponent's dashed draft on the previous render (their reveal starts from the ghost's opacity). */
   let ghostsBefore = new Set<number>();
+  /** The game on the board; a new one (or none) lands whatever the last one still had in the air. */
+  let session = '';
 
   for (let i = 0; i < N * N; i++) {
     const x = i % N;
@@ -149,8 +173,11 @@ export function createBoard(onCell: (x: number, y: number) => void): BoardView {
     cell.btn.setAttribute('aria-label', `${at} ${what}${note}`);
   }
 
-  /** A word was played: my tiles stamp, the opponent's drop in, a +N chip rises from the last tile; a bingo adds the sheen. */
-  function playMove(e: Extract<UiEvent, { t: 'move' }>): void {
+  /**
+   * A word was played: my tiles stamp, the opponent's drop in, a +N chip pops on the last tile; a bingo adds the sheen. With
+   * `flight` (this move's place among the render's flights) the chip then flies to the scorer's plaque, else it rises in place.
+   */
+  function playMove(e: Extract<UiEvent, { t: 'move' }>, flight: number | null): Launch | null {
     const mine = e.by === 'me';
     const cls = mine ? 'stamp' : 'reveal';
     const step = mine ? T.stagger.stamp : T.stagger.reveal;
@@ -175,26 +202,46 @@ export function createBoard(onCell: (x: number, y: number) => void): BoardView {
     }
     const end = e.cells[n - 1];
     const host = end ? cells[end.y * N + end.x]?.btn : null;
-    if (host) gain(host, e.score, e.bingo, Math.max(0, n - 1) * step + dur / 2);
+    if (!host) return null;
+    const delay = Math.max(0, n - 1) * step + dur / 2;
+    if (!fly || flight === null || !fly.target(e.player)) {
+      gain(host, e.score, e.bingo, delay);
+      return null;
+    }
+    // Pop, hold to be read, then fly (each later flight of the same render a beat after the one before).
+    const launch: Launch = { session, player: e.player, score: e.score };
+    const wait = delay + T.dur.pop + T.dur.hold + flight * T.stagger.flight;
+    fly.flights.send(chip(host, e.score, e.bingo, delay, true), wait, () => fly.target(e.player), () => fly.landed(launch));
+    return launch;
   }
 
-  /** The '+N' chip: pops on the word's last tile, then rises and fades. Removed on its animationend or a fallback timer. */
+  /** The '+N' chip on the word's last tile, popping after `delay` ms. `flight`: it only pops and stays (flight.ts takes it on). */
+  function chip(host: HTMLElement, score: number, bingo: boolean, delay: number, flight = false): HTMLElement {
+    const el = h('span', { class: `gain${flight ? ' flight' : ''}${bingo ? ' bingo' : ''}`, 'aria-hidden': 'true' }, `+${score}`);
+    el.style.setProperty('--gd', `${Math.round(delay)}ms`);
+    host.append(el);
+    return el;
+  }
+
+  /** The in-place chip: pops on the word's last tile, then rises and fades. Removed on its animationend or a fallback timer. */
   function gain(host: HTMLElement, score: number, bingo: boolean, delay: number): void {
-    const chip = h('span', { class: `gain${bingo ? ' bingo' : ''}`, 'aria-hidden': 'true' }, `+${score}`);
-    chip.style.setProperty('--gd', `${Math.round(delay)}ms`);
-    host.append(chip);
+    const el = chip(host, score, bingo, delay);
     let timer = 0;
     const done = (ev?: AnimationEvent) => {
-      if (ev && ev.target !== chip) return;
+      if (ev && ev.target !== el) return;
       clearTimeout(timer);
-      chip.remove();
+      el.remove();
     };
-    chip.addEventListener('animationend', done);
+    el.addEventListener('animationend', done);
     timer = window.setTimeout(done, delay + T.dur.chip + 1000);
   }
 
-  function update(s: AppState, events: UiEvent[] = []): void {
+  function update(s: AppState, events: UiEvent[] = []): Launch[] {
     const v = s.view;
+    if ((v?.sessionId ?? '') !== session) {
+      session = v?.sessionId ?? '';
+      fly?.flights.settle();
+    }
     const key = (x: number, y: number) => y * N + x;
     const pending = new Map(s.local.placements.map((p) => [key(p.x, p.y), p]));
     const ghosts = new Map((s.remoteDraft ?? []).map((d) => [key(d.x, d.y), d]));
@@ -214,7 +261,15 @@ export function createBoard(onCell: (x: number, y: number) => void): BoardView {
       patch(cells[i], look);
     }
 
-    for (const e of events) if (e.t === 'move') playMove(e);
+    // Chips fly only while the switch is on, motion is not reduced, the page shows and no sheet covers the board.
+    const flying =
+      !!fly && canFly && s.prefs.scoreFlight && !reduced() && s.ui.sheet === null && document.visibilityState === 'visible';
+    const launches: Launch[] = [];
+    for (const e of events) {
+      if (e.t !== 'move') continue;
+      const launch = playMove(e, flying ? launches.length : null);
+      if (launch) launches.push(launch);
+    }
     const shown = new Set<number>();
     for (const i of ghosts.keys()) if (cells[i].key.startsWith('ghost|')) shown.add(i);
     ghostsBefore = shown;
@@ -233,6 +288,7 @@ export function createBoard(onCell: (x: number, y: number) => void): BoardView {
     }
     zone.classList.toggle('bad', ev?.ok === false);
     zone.classList.toggle('armed', s.local.selected !== null && !s.local.exchange.active);
+    return launches;
   }
 
   return {

@@ -100,6 +100,10 @@
 }
 .swi:not(.native):checked { background-position: 23px 3px; background-color: var(--gold); }
 .swi:focus-visible { outline-offset: 3px; border-radius: 99px; }
+/* A switch the system holds off (Score flight under reduced motion): locked, with the reason in a muted line under its label. */
+.swl.off, .swi:disabled { cursor: default; }
+.swi:not(.native):disabled { opacity: 0.45; }
+.swn { display: block; margin-top: 1px; font-size: 13px; font-weight: 500; line-height: 1.25; color: var(--paper-2); }
 
 /* ---- toasts ---- */
 .toast.out { pointer-events: none; animation: toastOut 160ms var(--ease-in, cubic-bezier(0.4, 0, 1, 1)) forwards; }

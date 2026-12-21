@@ -143,8 +143,12 @@ the exports listed below.
     changes), with the Sound and Vibration switches from `prefs`. `ui/sound.ts` synthesizes every cue with Web Audio (no audio
     files), unlocks on the first tap, and asks iOS for the `ambient` audio session so the silent switch and the user's music win.
     Vibration uses `navigator.vibrate`, so it exists only on Android.
-  - `ui/motion.ts`: shared durations and easings (`T`), `reduced()`, one-shot CSS classes (`once`), FLIP, and count-up numbers.
-    Tile keyframes live in `ui/tiles.css`. Reduced motion turns movement into short fades.
+  - `ui/motion.ts`: shared durations and easings (`T`), `reduced()` and `watchReduced()`, one-shot CSS classes (`once`), FLIP, and
+    count-up numbers. Tile keyframes live in `ui/tiles.css`. Reduced motion turns movement into short fades.
+  - `ui/flight.ts`: the score flight. A played word's `+N` chip pops on its last tile; with the Score flight switch on (`prefs`,
+    a device preference, off under reduced motion) a copy flies in a fixed layer to the scorer's plaque and dissolves into it.
+    `board.update` returns the flights it started and reports each landing, and `game.ts` holds that plaque's count-up until then;
+    a hidden page, a resize, a sheet, leaving the game or a new game lands them at once. Otherwise the chip rises in place.
   - `ui/rules.ts`: the rules line (tile set, timer, minimum word length as native `<select>` chips), used on Home, in the lobby, on
     the game-over screen and read-only in the Menu.
   - `ui/wake.ts`: a Screen Wake Lock while a game is on screen. Sheets push a history entry, so the back gesture closes them; a

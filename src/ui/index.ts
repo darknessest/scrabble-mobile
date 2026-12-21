@@ -269,7 +269,11 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     const current = s.screen === 'home' && joinOpen ? 'join' : s.screen;
     for (const [name, view] of Object.entries(screens)) {
       const visible = name === current;
-      if (view.el.hidden === visible) view.el.hidden = !visible;
+      if (view.el.hidden === visible) {
+        view.el.hidden = !visible;
+        // Leaving the game lands its score flights at once, so no chip waits in the hidden screen.
+        if (!visible && view === game) game.settle();
+      }
       if (!visible) continue;
       if (view === game) game.update(s, ev);
       else view.update(s);

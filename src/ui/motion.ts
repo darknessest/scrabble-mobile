@@ -5,14 +5,26 @@ export const T = {
   fast: 120,
   med: 200,
   slow: 320,
-  /** Delay between consecutive tiles of one beat (ms). The CSS reads these as --stg-* custom properties set from here. */
-  stagger: { stamp: 35, reveal: 60, deal: 45, recall: 25, sheen: 40 },
-  /** Per-moment durations (ms), mirrored by the keyframes in tiles.css. */
-  dur: { land: 130, stamp: 150, reveal: 180, rise: 200, flip: 220, recall: 200, drop: 140, back: 180, shake: 280, sheen: 500, chip: 800 }
+  /**
+   * Delay between consecutive tiles of one beat (ms). The CSS reads these as --stg-* custom properties set from here.
+   * flight: between the score flights of several moves arriving in one render, so each reads as its own.
+   */
+  stagger: { stamp: 35, reveal: 60, deal: 45, recall: 25, sheen: 40, flight: 160 },
+  /**
+   * Per-moment durations (ms), mirrored by the keyframes in tiles.css. chip: the '+N' chip's in-place rise and fade. The score
+   * flight (flight.ts): the chip pops (pop, the CSS reads it as --chip-pop), holds still to be read (hold), then flies to the
+   * plaque (flight) and dissolves over the last `fade` of it; the plaque counts up as it lands.
+   */
+  dur: {
+    land: 130, stamp: 150, reveal: 180, rise: 200, flip: 220, recall: 200, drop: 140, back: 180, shake: 280, sheen: 500, chip: 800,
+    pop: 120, hold: 200, flight: 440, fade: 160
+  }
 } as const;
 
 export const EASE_OUT = 'cubic-bezier(.2,.8,.2,1)';
 export const EASE_IN = 'cubic-bezier(.4,0,1,1)';
+/** The score flight: leaves its resting place gently and settles into the score (an ease-in-out weighted to the landing). */
+export const EASE_FLY = 'cubic-bezier(.45,0,.2,1)';
 
 /** A small-overshoot spring for WAAPI; the ease-out curve where linear() is unknown (an unknown easing makes animate() throw). */
 export const SPRING =
@@ -25,6 +37,13 @@ const motionQuery = typeof matchMedia === 'function' ? matchMedia('(prefers-redu
 /** The user asked for reduced motion (read live, so a settings change applies at once). */
 export function reduced(): boolean {
   return !!motionQuery?.matches;
+}
+
+/** Calls `fn` whenever the reduced-motion setting changes (Safari before 14 only has the older addListener). */
+export function watchReduced(fn: () => void): void {
+  if (!motionQuery) return;
+  if (typeof motionQuery.addEventListener === 'function') motionQuery.addEventListener('change', fn);
+  else motionQuery.addListener?.(fn);
 }
 
 /** Running one-shot classes per element, so a repeated once() restarts cleanly instead of being cut short by the earlier timer. */
@@ -134,7 +153,8 @@ export function countTo(el: Element, from: number, to: number, ms = 380, onDone?
   }
   const start = performance.now();
   let raf = requestAnimationFrame(function step(now) {
-    const p = Math.min(1, (now - start) / ms);
+    // Started from an animation event, the first frame's timestamp can precede `start` (it is the frame's own start time).
+    const p = Math.min(1, Math.max(0, (now - start) / ms));
     const eased = 1 - (1 - p) ** 3;
     el.textContent = String(Math.round(from + (to - from) * eased));
     if (p < 1) raf = requestAnimationFrame(step);

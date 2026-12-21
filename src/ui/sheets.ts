@@ -5,7 +5,7 @@ import { attr, h, icon, list, show, text } from './dom';
 import { entryNodes, nameOf, scoreRows, seats, unseen } from './format';
 import { canVibrate, fx, primeAudio } from './fx';
 import type { IconName } from './icons';
-import { animate, EASE_OUT, reduced } from './motion';
+import { animate, EASE_OUT, reduced, watchReduced } from './motion';
 import { createRules } from './rules';
 
 const DICTS: [DictKey, string][] = [
@@ -188,14 +188,27 @@ function swipeToDismiss(section: HTMLElement, scrim: HTMLElement, onClose: () =>
   });
 }
 
-/** A Menu row with a native switch (<input type=checkbox switch>, so iOS 18+ gives its own haptic on the tap). */
-function switchRow(name: IconName, label: string, onToggle: (on: boolean, input: HTMLInputElement) => void) {
+let noteIds = 0;
+
+/**
+ * A Menu row with a native switch (<input type=checkbox switch>, so iOS 18+ gives its own haptic on the tap). `note`: a muted
+ * line under the label, hidden until showHint, that then also describes the switch to screen readers (its name stays `label`).
+ */
+function switchRow(name: IconName, label: string, onToggle: (on: boolean, input: HTMLInputElement) => void, note?: string) {
   const input = h('input', { type: 'checkbox', switch: true, role: 'switch', class: 'swi' });
   // Where the browser draws switches itself (Safari 17.4+), keep its control and only tint it.
   if ('switch' in input) input.classList.add('native');
   input.addEventListener('click', () => onToggle(input.checked, input));
-  const row = h('label', { class: 'line swl' }, icon(name), h('span', {}, label), input);
-  return { row, input };
+  const hint = note ? h('small', { class: 'swn', id: `swn${++noteIds}`, hidden: true }, note) : null;
+  if (hint) attr(input, 'aria-label', label);
+  const row = h('label', { class: 'line swl' }, icon(name), h('span', {}, label, hint), input);
+  /** The note describes the switch only while it shows: a hidden element would still be read out when referenced. */
+  const showHint = (on: boolean) => {
+    if (!hint) return;
+    show(hint, on);
+    attr(input, 'aria-describedby', on ? hint.id : null);
+  };
+  return { row, input, showHint };
 }
 
 /** Plain-words connection line. */
@@ -234,6 +247,19 @@ export function createMenu(a: AppActions): SheetView {
     if (on) primeAudio();
   });
   const vibration = canVibrate ? switchRow('vibrate', 'Vibration', (on) => a.setPrefs({ haptics: on })) : null;
+  // Under reduced motion the chip never flies: the switch shows off and locked, with the reason, and the stored choice waits.
+  const flight = switchRow('flight', 'Score flight', (on) => a.setPrefs({ scoreFlight: on }), 'Off with reduced motion');
+  let flightPref = true;
+  const syncFlight = () => {
+    const still = reduced();
+    const on = flightPref && !still;
+    flight.input.disabled = still;
+    if (flight.input.checked !== on) flight.input.checked = on;
+    flight.row.classList.toggle('off', still);
+    flight.showHint(still);
+  };
+  // The setting can change while the Menu is open (no render follows it).
+  watchReduced(syncFlight);
   const leave = h('button', { class: 'line danger', onclick: () => a.leave() }, icon('door'), 'Leave game');
 
   const dictRow = h('dd');
@@ -264,6 +290,7 @@ export function createMenu(a: AppActions): SheetView {
     rules.el,
     sound.row,
     vibration?.row ?? null,
+    flight.row,
     leave,
     adv
   );
@@ -347,6 +374,8 @@ export function createMenu(a: AppActions): SheetView {
       if (inGame && set) rules.update(set, { edit: false });
       if (sound.input.checked !== s.prefs.sound) sound.input.checked = s.prefs.sound;
       if (vibration && vibration.input.checked !== s.prefs.haptics) vibration.input.checked = s.prefs.haptics;
+      flightPref = s.prefs.scoreFlight;
+      syncFlight();
 
       updateDicts(s);
       updateConnection(s);
