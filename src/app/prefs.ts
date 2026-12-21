@@ -18,6 +18,8 @@ export function sanitizePrefs(raw: unknown): Prefs {
       enabled: typeof t.enabled === 'boolean' ? t.enabled : true,
       seconds: clampInt(t.seconds, 60, 600, 300),
     },
+    sound: typeof p.sound === 'boolean' ? p.sound : true,
+    haptics: typeof p.haptics === 'boolean' ? p.haptics : true,
   };
 }
 

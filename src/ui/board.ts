@@ -2,6 +2,7 @@ import type { AppState } from '../app/types';
 import { BOARD_SIZE, CENTER, PREMIUMS } from '../core/board';
 import type { Premium } from '../core/types';
 import { h, text } from './dom';
+import type { UiEvent } from './events';
 import { cellName } from './format';
 
 const N = BOARD_SIZE;
@@ -36,7 +37,11 @@ interface Cell {
 
 export interface BoardView {
   zone: HTMLElement;
-  update(s: AppState): void;
+  update(s: AppState, ev?: UiEvent[]): void;
+  /** Viewport rects of the pending (placed, uncommitted) tiles, keyed by tile id; read before a recall. */
+  tileRects(s: AppState): Map<string, DOMRect>;
+  /** Shakes the pending tiles (an invalid Play). */
+  shake(): void;
   /** Board cell under an element, if any. */
   cellAt(target: Element | null): { x: number; y: number; btn: HTMLButtonElement } | null;
 }
@@ -118,7 +123,8 @@ export function createBoard(onCell: (x: number, y: number) => void): BoardView {
     cell.btn.setAttribute('aria-label', `${at} ${what}${note}`);
   }
 
-  function update(s: AppState): void {
+  function update(s: AppState, events: UiEvent[] = []): void {
+    void events;
     const v = s.view;
     const key = (x: number, y: number) => y * N + x;
     const pending = new Map(s.local.placements.map((p) => [key(p.x, p.y), p]));
@@ -155,6 +161,10 @@ export function createBoard(onCell: (x: number, y: number) => void): BoardView {
   return {
     zone,
     update,
+    tileRects() {
+      return new Map();
+    },
+    shake() {},
     cellAt(target) {
       const i = indexOf(target);
       return i < 0 ? null : { x: i % N, y: (i / N) | 0, btn: cells[i].btn };

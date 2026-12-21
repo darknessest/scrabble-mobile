@@ -68,7 +68,7 @@ export interface AppState {
   saved: { exists: boolean; summary: string | null }; // e.g. "Alex 142 · Sam 118"
 
   ui: {
-    sheet: null | 'menu' | 'blank' | 'over';
+    sheet: null | 'menu' | 'blank' | 'over' | 'bag';
     blankFor: { x: number; y: number; tileId: string } | null;
     overDismissed: boolean;
     toasts: Toast[];
@@ -76,8 +76,16 @@ export interface AppState {
 
   diag: { log: string[]; version: string; updateReady: boolean; online: boolean };
 
-  /** Remembered setup choices (persisted in localStorage by the app layer). */
-  prefs: { name: string; language: Language; ruVariant: RuVariant; minWordLength: number; timer: { enabled: boolean; seconds: number } };
+  /** Remembered setup choices and device feedback switches (persisted in localStorage by the app layer). */
+  prefs: {
+    name: string;
+    language: Language;
+    ruVariant: RuVariant;
+    minWordLength: number;
+    timer: { enabled: boolean; seconds: number };
+    sound: boolean;
+    haptics: boolean;
+  };
 }
 
 export interface AppActions {
@@ -114,6 +122,12 @@ export interface AppActions {
   confirmExchange(): void;
 
   // session
+  /**
+   * Authority only. Before the ready countdown (host) or after the game ended (host or solo, before the rematch is agreed):
+   * changes the session's rules and remembers them in prefs. Before start a tile-set change re-deals and a min-word change
+   * patches the rules; any change clears both Ready marks (before start) or the rematch marks (after the end).
+   */
+  setSessionSettings(patch: Partial<SessionSettings>): void;
   ready(): void;
   rematch(): void;
   reconnect(): void;

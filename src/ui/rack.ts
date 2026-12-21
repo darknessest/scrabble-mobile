@@ -1,5 +1,6 @@
 import type { AppState } from '../app/types';
 import { attr, h, text } from './dom';
+import type { UiEvent } from './events';
 import { points } from './format';
 
 interface Slot {
@@ -10,7 +11,9 @@ interface Slot {
 
 export interface RackView {
   el: HTMLElement;
-  update(s: AppState): void;
+  update(s: AppState, ev?: UiEvent[]): void;
+  /** The next update glides the slots of these tile ids from the given rects (their board cells) home. */
+  glideFrom(rects: Map<string, DOMRect>): void;
   /** Rack slot index nearest to a viewport x coordinate. */
   indexAt(clientX: number): number;
 }
@@ -36,7 +39,8 @@ export function createRack(onTap: (tileId: string) => void): RackView {
     return s;
   }
 
-  function update(s: AppState): void {
+  function update(s: AppState, ev: UiEvent[] = []): void {
+    void ev;
     const rack = s.view?.rack ?? [];
     const byId = new Map(rack.map((t) => [t.id, t]));
     const order = s.local.rackOrder.filter((id) => byId.has(id));
@@ -72,6 +76,7 @@ export function createRack(onTap: (tileId: string) => void): RackView {
   return {
     el,
     update,
+    glideFrom() {},
     indexAt(clientX) {
       const nodes = [...el.children];
       const i = nodes.findIndex((n) => clientX < n.getBoundingClientRect().right);

@@ -41,7 +41,8 @@ export type HostMessage =
 
 export type ClientIntent =
   | { type: 'action'; moveNumber: number; action: Exclude<Action, { type: 'timeout' }> }
-  | { type: 'ready' }
+  /** rev: the SessionInfo.rev the guest was shown; the host ignores a ready older than its last rules change. */
+  | { type: 'ready'; rev?: number }
   | { type: 'rematch' };
 
 export type ClientMessage =

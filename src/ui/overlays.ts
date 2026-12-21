@@ -1,11 +1,12 @@
 import type { AppActions, AppState } from '../app/types';
 import type { EndReason } from '../core/types';
 import { attr, h, icon, list, show, text } from './dom';
+import type { UiEvent } from './events';
 import { mmss, nameOf, points, seats } from './format';
 
 export interface OverlayView {
   el: HTMLElement;
-  update(s: AppState): void;
+  update(s: AppState, ev?: UiEvent[]): void;
 }
 
 const END_REASON: Record<EndReason, string> = {

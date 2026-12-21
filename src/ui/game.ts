@@ -3,6 +3,7 @@ import type { PlayerId } from '../core/types';
 import { createBoard } from './board';
 import { attr, h, icon, list, setIcon, show, text } from './dom';
 import { enableDrag } from './drag';
+import type { UiEvent } from './events';
 import { entryKey, entryNodes, mmss, nameOf, points, scoreRows, seats } from './format';
 import type { IconName } from './icons';
 import { createRack } from './rack';
@@ -63,7 +64,7 @@ export interface GameScreen {
   el: HTMLElement;
   /** Where toasts float: over the top of the board. */
   zone: HTMLElement;
-  update(s: AppState): void;
+  update(s: AppState, ev?: UiEvent[]): void;
   /** Visual clock refresh; returns whether another frame is wanted. */
   tick(s: AppState, now: number): boolean;
 }
@@ -243,11 +244,11 @@ export function createGame(app: { getState(): AppState; actions: AppActions }): 
     el,
     zone: board.zone,
     tick,
-    update(s) {
+    update(s, ev = []) {
       updateHud(s);
       updateHist(s);
-      board.update(s);
-      rack.update(s);
+      board.update(s, ev);
+      rack.update(s, ev);
       updateDock(s);
       tick(s, Date.now());
     }

@@ -183,6 +183,17 @@ export function createMenu(a: AppActions): SheetView {
   };
 }
 
+/** Unseen tiles: the tile set minus the board minus my rack, opened from the bag counter (ui.sheet 'bag'). */
+export function createUnseen(a: AppActions): SheetView {
+  const { el, toggle } = sheet('Unseen tiles', () => a.closeSheet());
+  return {
+    el,
+    update(s) {
+      toggle(s.ui.sheet === 'bag');
+    }
+  };
+}
+
 export function createBlankPicker(a: AppActions): SheetView {
   const letters = h('div', { class: 'letters' });
   letters.addEventListener('click', (e) => {

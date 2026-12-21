@@ -871,6 +871,10 @@ export function createApp(deps: AppDeps): App {
       submit({ type: 'exchange', tileIds });
     },
 
+    setSessionSettings(patch) {
+      void patch; // lobby work: see docs/design/ux-polish.md section 1
+    },
+
     ready() {
       if (state.role === 'host' && state.me) markReady(state.me);
       else if (state.role === 'client') send({ t: 'intent', intent: { type: 'ready' } });

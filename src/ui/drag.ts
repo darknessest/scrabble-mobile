@@ -10,6 +10,8 @@ export interface DragHooks {
   /** The drop target at a viewport point, or null when dropping there would do nothing. */
   hit(clientX: number, clientY: number, src: DragSource): DropTarget | null;
   drop(src: DragSource, target: DropTarget): void;
+  /** The press became a drag (the tile left its place); for the pick-up cue. */
+  lift?(src: DragSource): void;
 }
 
 const THRESHOLD = 6;
