@@ -45,8 +45,9 @@ interface Flight {
 export function createFlights(): Flights {
   const layer = h('div', { class: 'flights', 'aria-hidden': 'true' });
   const live = new Set<Flight>();
-  /** When the last chip sent leaves the board (performance.now()). */
-  let departure = 0;
+  /** When the last chip sent is due to leave the board, and when the last one that left did (performance.now()). */
+  let due = 0;
+  let left = -Infinity;
 
   function send(chip: HTMLElement, wait: number, target: () => Element | null, land: () => void): void {
     let timer = 0;
@@ -62,6 +63,15 @@ export function createFlights(): Flights {
       land();
     }
     function start(): void {
+      // After a stall several timers fire at once: each chip still leaves after the one sent before it, and a beat later.
+      const now = performance.now();
+      const gap = left + T.stagger.flight - now;
+      const queued = [...live];
+      if (gap > 0 || queued.slice(0, queued.indexOf(flight)).some((f) => !f.aloft)) {
+        timer = window.setTimeout(start, Math.max(gap, 16));
+        return;
+      }
+      left = now;
       const to = target();
       const a = chip.isConnected ? chip.getBoundingClientRect() : null;
       const b = to?.isConnected ? to.getBoundingClientRect() : null;
@@ -101,9 +111,9 @@ export function createFlights(): Flights {
       timer = window.setTimeout(end, T.dur.flight + SLACK);
     }
     const now = performance.now();
-    departure = Math.max(now + wait, live.size ? departure + T.stagger.flight : 0);
+    due = Math.max(now + wait, live.size ? due + T.stagger.flight : 0);
     live.add(flight);
-    timer = window.setTimeout(start, departure - now);
+    timer = window.setTimeout(start, due - now);
   }
 
   function settle(onlyAloft = false): void {

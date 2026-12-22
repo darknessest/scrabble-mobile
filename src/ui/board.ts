@@ -180,7 +180,7 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
   /**
    * A word was played: my tiles stamp, the opponent's drop in, a +N chip pops on the last tile; a bingo adds the sheen. With
    * `total` (the scorer's score now) the chip then flies to their plaque, else it rises in place. An `earlier` word of a
-   * catch-up has no chip.
+   * catch-up has neither chip nor sheen: its cells may hold several words.
    */
   function playMove(e: Extract<UiEvent, { t: 'move' }>, total: number | null, earlier: boolean): Launch | null {
     const mine = e.by === 'me';
@@ -201,7 +201,7 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
       tiles.push(t);
     });
     const settled = Math.max(0, n - 1) * step + dur;
-    if (e.bingo) {
+    if (e.bingo && !earlier) {
       for (const t of tiles) {
         t.style.setProperty('--sheen0', `${settled}ms`);
         once(t, 'sheen', settled + T.dur.sheen + n * T.stagger.sheen + SLACK, 'tSheen');
