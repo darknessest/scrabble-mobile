@@ -48,6 +48,8 @@ export function createFlights(): Flights {
   /** When the last chip sent is due to leave the board, and when the last one that left did (performance.now()). */
   let due = 0;
   let left = -Infinity;
+  /** That last one's flight: a stall right after it left holds it at the start, so its own clock counts, not only the time. */
+  let ahead: Animation | null = null;
 
   function send(chip: HTMLElement, wait: number, target: () => Element | null, land: () => void): void {
     let timer = 0;
@@ -65,7 +67,8 @@ export function createFlights(): Flights {
     function start(): void {
       // After a stall several timers fire at once: each chip still leaves after the one sent before it, and a beat later.
       const now = performance.now();
-      const gap = left + T.stagger.flight - now;
+      const flown = ahead?.playState === 'running' ? Number(ahead.currentTime) : Infinity;
+      const gap = T.stagger.flight - Math.min(now - left, flown);
       const queued = [...live];
       if (gap > 0 || queued.slice(0, queued.indexOf(flight)).some((f) => !f.aloft)) {
         timer = window.setTimeout(start, Math.max(gap, 16));
@@ -100,6 +103,7 @@ export function createFlights(): Flights {
         fill: 'forwards'
       });
       if (!travel) return end();
+      ahead = travel;
       const fade = animate(copy, [{ opacity: '1' }, { opacity: '0' }], {
         duration: T.dur.fade,
         delay: T.dur.flight - T.dur.fade,
