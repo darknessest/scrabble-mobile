@@ -272,7 +272,7 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
     const flying =
       !!fly && canFly && s.prefs.scoreFlight && !reduced() && s.ui.sheet === null && document.visibilityState === 'visible';
     // Catching up on several moves, only the newest word has a chip: the board knows its squares, while the earlier words share
-    // one group of tiles, and their points are old news. Their plaques count at once.
+    // one group of tiles. Their points count at once, or with the chip where it flies to the same plaque.
     const moves = events.filter((e) => e.t === 'move');
     const launches: Launch[] = [];
     for (const e of moves) {
