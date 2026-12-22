@@ -129,18 +129,25 @@ the exports listed below.
 
 - `app/store.ts`: `createApp(deps): { getState, actions: AppActions, subscribe }`. One `AppState` object. Views render on
   `requestAnimationFrame` after changes.
-- The session authority (host or solo) runs every action through `core/rules` with the session dictionary, then broadcasts each
-  peer's `toView`, persists the snapshot, and arms the timer and the endgame check. An action that arrives after the turn's deadline
-  times the turn out instead. The client sends intents and keeps its draft until `state` (moveNumber changed) or `reject` arrives;
-  word errors are left to the host's dictionary, so only geometry and rack errors stay local. Tiles placed while waiting stay
-  through the other player's turn unless one of their squares was taken.
-- Saved games: `state.saved` offers the solo game and the one with a friend on Home. A finished game with a friend stays for 30
-  minutes, for its results and the rematch. An invite younger than that is reopened at boot on the pair screen with the same room;
-  leaving it drops it. `?go=solo` and `?go=host` (the manifest's shortcuts) are read once in `main.ts` and never replace a game.
+- The session authority (host or solo) runs every action through `core/rules` with the session dictionary, then broadcasts
+  each peer's `toView`, persists the snapshot, and arms the timer and the endgame check. An action that arrives after the
+  turn's deadline times the turn out instead (see the buzzer below for the two exceptions). The client sends intents and keeps
+  its draft until `state` (moveNumber changed) or `reject` arrives; word errors are left to the host's dictionary, so only
+  geometry and rack errors stay local. Tiles placed while waiting stay through the other player's turn unless one of their
+  squares was taken.
+- Saved games: `state.saved` offers the solo game (once a turn was played) and the one with a friend on Home. A finished game
+  with a friend stays for 30 minutes, for its results and the rematch. An invite younger than that is reopened at boot on the
+  pair screen with the same room; leaving it drops it. `?go=solo` and `?go=host` (the manifest's shortcuts) are read once in
+  `main.ts` and never replace a game.
 - The turn clock runs or is held in one place (`clockHeld` in the store). `clock.heldMs` is the time left while it is held: two
   players, while the other one is away; solo, until the dictionary is in memory, while the page is hidden, and after a turn nobody
   touched ran out. The host draws the starter at Go; a rematch starts with the other player. A `bye` sets `state.gone`, clears the
-  Ready marks before the start and takes the host back to the invite.
+  Ready marks before the start and takes the host back to the invite; its toast is dropped at the next `connected`.
+- The buzzer (`playAtBuzzer`, from the store's ticker, which runs every 100 ms in the last second of my own turn): with 400 ms
+  left, placements that are `evaluation.ok` and not `unchecked` go through `actions.play()`, on the device whose turn it is. Solo
+  and host act at once, also when a sleeping page's ticker comes too late; a client sends its ordinary intent. The same
+  placements are tried once, so a word the host refuses is not sent again. The host waits up to 1 s past the deadline while it
+  holds a draft of the guest's (`LATE_MS`), since the guest's clock runs behind by the latency. Nothing is new on the wire.
 - `actions.setSessionSettings(patch)`: only the authority changes the rules, and only before the countdown (the host in the lobby)
   or after the game ends (host or solo). Before the start a new tile set deals a new bag and every change clears both Ready flags;
   after the end the next game is built from the new rules and the other player agrees again through Rematch. The host's own Ready

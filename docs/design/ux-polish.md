@@ -46,7 +46,8 @@ never re-rendered (an incoming state must not close an open picker).
   rules line `[timer][min word]` plus `[RU words]` when RU is chosen. Choosing a value writes prefs at once. Solo is one tap and the
   rules are in view the whole time. A cold start sets the three tiles down once, as the rack does.
   - **Two games can wait**: one solo, one with a friend, each with its strip (side by side in landscape). Starting one kind never
-    touches the other. A finished game with a friend stays for 30 minutes as "Results", so a rematch can still happen.
+    touches the other. A finished game with a friend stays for 30 minutes as "Results", so a rematch can still happen. A solo
+    game without a single turn played is not offered: Solo simply deals a new one.
   - **Nothing is lost by accident**: Solo or Host over an unfinished game of that kind, and the x on its strip, ask once in place
     ("New game?", "Remove?"), with a line running down 3 s; the second tap counts after 350 ms; any other tap disarms. The same
     idea as Pass. Nothing is asked when no move was played or the game is over.
@@ -59,9 +60,10 @@ never re-rendered (an incoming state must not close an open picker).
 - **Camera**: foreign QR codes are ignored and it keeps looking; a hit closes the frame on the code, shows a gold check for 220 ms,
   then acts. Refused or missing, it closes by itself, says why, and puts the focus in the code field.
 - **Pair screen**: the QR as large as the screen allows, the code as tiles (a tap copies the link; the dash turns into a check), and
-  a gold "Send" where the device can share. One status line and at most one step under it: "Friend found…" with a check over the QR;
+  a gold "Send" where the device can share. One status line and the next step under it: "Friend found…" with a check over the QR;
   "No game here yet", after 6 s with "Change code"; "No internet" with everything dimmed, the Same Wi-Fi tab ringed once for the
-  host and "Scan" for the guest; "Game is full" with "Host"; a failed link with "Retry". The method never switches by itself.
+  host and "Scan" for the guest; "Game is full" with "Host" and "Change code" side by side, because the code was mistyped as
+  likely as not; a failed link with "Retry". The method never switches by itself.
   Same Wi-Fi shows two phones and an arrow the way the next code goes. No rules chips here.
 - **Ready gate (lobby)**: avatars · ring · avatars, then the rules line (tile set, timer, min word), then Ready, then the status
   line, which always keeps its line so nothing moves. My Ready draws the left half of the ring, theirs the right; the 3-2-1 drains
@@ -70,7 +72,8 @@ never re-rendered (an incoming state must not close an open picker).
   soft tick plays and an aria-live region announces it. No toast. Chips lock during the 3-2-1. Each player can tap their own name
   to edit it inline; an empty one asks for a name but never blocks Ready.
   - The friend dropped: their avatar fades, "Waiting for <name>…", and the host gets a button back to the invite.
-  - The friend left: the guest reads "<name> left" with Home; the host is back at the invite with the same room.
+  - The friend left: the guest reads "<name> left" with Home; the host is back at the invite with the same room and a toast,
+    which goes as soon as a friend is connected again (in a running game too).
   - The link gave up (the seat was taken from another device): the reason, and "Retry".
   - A countdown that loses a player stops, and both confirm again. No game starts that nobody plays.
 - **Who starts** is drawn at Go and alternates with every rematch.
@@ -116,6 +119,10 @@ game remembers. `markRematch` builds the next game from `session.settings`.
 - **Clock**: from 15 s the digits turn light red and beat once a second, and on my own turn the ledge's lip drains with them. It
   holds, without its caret and with the time that is left, while the friend is away. Solo holds it until the dictionary is in, while
   the page is hidden, and when a turn nobody touched runs out, so an idle game never ends itself.
+- **At 0:00 a finished word is played**, not lost: with 0.4 s left on my own clock, a word on my board that is complete and in the
+  dictionary goes down as if I had tapped Play, also one finished in that last moment. It needs no text: the stamp and the chip
+  tell it. An armed Pass does not stop it; a confirmed one, or exchange mode, does. An unfinished, unknown or unchecked word loses
+  the turn as before, and its tiles stay. A guest's word gets a second longer to reach the host, so a slow link does not cost it.
 - **Scoreboard**: in portrait it takes all the height the board leaves and grows with it in three steps (up to 48 px scores and the
   last word of each player); clock, bag and Menu stand on the score's line. The amber face marks the last move only until the next
   turn. After the end a crown stands before the winner's name and the landscape list ends with the leftover tiles.
@@ -242,8 +249,6 @@ Turned down in the 2026-12-22 pass:
 | Scaling scoreboard and dock with the system text size | Their heights are part of the no-scroll formula. |
 | A larger floating tile on the folded phone only | A 5 px special case for one layout. |
 | A share target in the manifest | A join link already opens the app. |
-
-Waiting for the owner's answer: playing a finished valid word by itself when the clock reaches 0:00, and a name for the app.
 
 The score chip flying to the scoreboard was left out of the first design (the panel split on it: the in-place chip plus count-up
 says the same where the eye already is). It is now in, as the player's choice: the **Score flight** switch, on by default and off

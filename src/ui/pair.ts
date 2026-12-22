@@ -17,11 +17,13 @@ const CHANGE_MS = 6000;
 const DOWN_MS = 5000;
 
 type Action = 'retry' | 'change' | 'scan' | 'host';
-/** The status line under the code, and the one step it offers. */
+/** The status line under the code, and the step it offers. */
 interface Status {
   line: string;
   dot?: 'warn pulse' | 'bad' | 'ok';
   action?: Action;
+  /** Beside the action: correct the code, which was typed wrong as likely as not. */
+  recode?: boolean;
   /** The action keeps its place but does not show yet. */
   later?: boolean;
   /** The other device has been found: the QR has done its work. */
@@ -66,11 +68,14 @@ export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: stri
   const actLabel = h('span');
   let action: Action | null = null;
   const act = h('button', { onclick: () => run() }, actIcon, actLabel);
+  const recode = () => changeCode(app.getState().pair.room ?? '');
+  const recodeBtn = h('button', { class: 'ghostbtn', onclick: recode }, icon(ACTIONS.change.icon), ACTIONS.change.label);
+  const acts = h('div', { class: 'acts' }, act, recodeBtn);
   function run(): void {
     if (action === 'retry') a.reconnect();
     else if (action === 'host') a.host();
     else if (action === 'scan') scan();
-    else if (action === 'change') changeCode(app.getState().pair.room ?? '');
+    else if (action === 'change') recode();
   }
 
   // Manual codes: the host takes the client's reply; a client that lost its link (or has no internet) takes the host's offer.
@@ -138,7 +143,7 @@ export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: stri
     'main',
     { class: 'screen flow pair', 'aria-label': 'Pair' },
     h('button', { class: 'ib flat back', 'aria-label': 'Back', onclick: () => a.leave() }, icon('back')),
-    h('div', { class: 'col qrcol' }, qr, h('div', { class: 'side' }, code, status, act, take, reply, error, tabs))
+    h('div', { class: 'col qrcol' }, qr, h('div', { class: 'side' }, code, status, acts, take, reply, error, tabs))
   );
 
   // The spinner holds the square until the image has decoded; then the QR fades in over it instead of popping.
@@ -231,7 +236,7 @@ export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: stri
     const { status: st, detail } = s.link;
     const isHost = s.role === 'host';
     const down = st === 'failed' || st === 'closed';
-    if (down && detail === 'Game is full') return { line: detail, dot: 'bad', action: 'host' };
+    if (down && detail === 'Game is full') return { line: detail, dot: 'bad', action: 'host', recode: true };
     if (!s.diag.online || (phase === 'down' && ms >= DOWN_MS)) return { line: 'No internet', dot: 'bad', offline: true, action: isHost ? undefined : 'scan' };
     if (down) return { line: detail ?? 'Not connected', dot: 'bad', action: 'retry' };
     // No link at all: this build has no relay to join a room through.
@@ -333,7 +338,8 @@ export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: stri
     show(dot, !!now.dot);
     if (now.dot) attr(dot, 'class', `dot ${now.dot}`);
     action = now.action ?? null;
-    show(act, !!action);
+    show(acts, !!action);
+    show(recodeBtn, !!now.recode);
     if (action) {
       attr(act, 'class', `${action === 'host' ? 'bigbtn' : 'ghostbtn'}${now.later ? ' later' : ''}`);
       setIcon(actIcon, ACTIONS[action].icon);

@@ -230,6 +230,8 @@ details[open] > summary .chev { transform: rotate(180deg); }
 /* A step that is about to come holds its place, so nothing moves when it does. */
 .side .later { visibility: hidden; }
 .side .ghostbtn:not(.later) { animation: fade 160ms ease-out; }
+.acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; }
+.bigbtn + .ghostbtn { height: 56px; border-radius: 16px; }
 /* Same Wi-Fi: my phone in gold, theirs, and the way the next code goes. */
 .phones { display: inline-flex; align-items: center; gap: 6px; height: 44px; color: var(--ink-2); }
 .lan .code { margin-bottom: -10px; }
@@ -297,7 +299,7 @@ details[open] > summary .chev { transform: rotate(180deg); }
 }
 /* A failed invite has a Retry to show as well: its QR, no use now, gives it the room. */
 @media (max-aspect-ratio: 21/20) and (max-height: 700px) {
-  .pair:not(.lan):has(.side > .ghostbtn:not([hidden])) .qr { width: min(100%, 48vh); }
+  .pair:not(.lan):has(.side > .acts:not([hidden])) .qr { width: min(100%, 48vh); }
 }
 /* short landscape: everything fits between the edges; Join puts the code beside the camera */
 @media (min-aspect-ratio: 21/20) and (max-height: 500px) {

@@ -619,7 +619,8 @@ export function createGame(app: GameApp): GameScreen {
     const mine = new Set(s.view.rack.map((t) => t.id));
     const rects = board.tileRects(was);
     for (const id of [...rects.keys()]) if (placed.has(id) || !mine.has(id)) rects.delete(id);
-    if (lifted && rects.has(lifted)) drag.cancel();
+    // A lifted tile that goes home, or that was just played with its word (the buzzer), leaves the finger.
+    if (lifted && (rects.has(lifted) || !mine.has(lifted))) drag.cancel();
     return rects;
   }
 

@@ -20,6 +20,12 @@ const TOAST_MS = 3500;
 const PERSIST_MS = 150;
 const DRAFT_MS = 120;
 const TICK_MS = 250;
+/** The ticker over the last second of my own turn. */
+const TICK_FAST_MS = 100;
+/** A finished word on my board is played by itself with this long left on my clock, so a guest's still reaches the host in time. */
+const BUZZER_MS = 400;
+/** Host: how long after the deadline a guest with tiles on the board may still be heard, for a word played at 0:00 over a slow link. */
+const LATE_MS = 1000;
 const COUNTDOWN_MS = 3000;
 const LOG_LINES = 200;
 /** How long the link of a game I just left stays open, so the goodbye still goes out on it. */
@@ -94,6 +100,8 @@ type SavedKind = keyof AppState['saved'];
 function savedGame(snap: Snapshot, now: number): SavedGame | null {
   const g = snap.game ?? snap.view;
   if (!g) return null;
+  // Nothing played yet: Solo deals a fresh hand just as well.
+  if (snap.role === 'solo' && g.moveNumber === 0) return null;
   // A finished solo game is over. One with a friend can still have its rematch while the room lasts.
   if (g.ended && (snap.role === 'solo' || now - snap.savedAt > ROOM_MS)) return null;
   const mineFirst = [...g.players].sort((a, b) => Number(b === snap.me) - Number(a === snap.me));
@@ -157,6 +165,8 @@ export function createApp(deps: AppDeps): App {
   let toastSeq = 0;
   let toastTimer: number | null = null;
   const moveToasts = new Set<number>(); // move errors still in the queue; the player's next step makes them stale
+  let leftToast = 0; // '<name> left', stale once a friend is connected again
+  let buzzed: LocalPlacement[] | null = null; // the placements last played at the buzzer: tried once, whatever comes of it
   let persistTimer: number | null = null;
   let draftTimer: number | null = null;
   let tickTimer: number | null = null;
@@ -188,17 +198,19 @@ export function createApp(deps: AppDeps): App {
     set({ diag: { ...state.diag, log: [...state.diag.log.slice(1 - LOG_LINES), `${time} ${line}`] } });
   }
 
-  function toast(text: string, tone: Toast['tone'] = 'info') {
-    if (state.ui.toasts.some((t) => t.text === text)) return;
-    setUi({ toasts: [...state.ui.toasts, { id: ++toastSeq, text, tone }] });
+  /** Returns the id of the toast that says it: a new one, or the same text still in the queue. */
+  function toast(text: string, tone: Toast['tone'] = 'info'): number {
+    const same = state.ui.toasts.find((t) => t.text === text);
+    if (same) return same.id;
+    const id = ++toastSeq;
+    setUi({ toasts: [...state.ui.toasts, { id, text, tone }] });
     armToast();
+    return id;
   }
 
   /** Why the move was not played. It goes away as soon as the tiles or the turn change. */
   function moveToast(text: string) {
-    toast(text, 'bad');
-    const shown = state.ui.toasts.find((t) => t.text === text);
-    if (shown) moveToasts.add(shown.id);
+    moveToasts.add(toast(text, 'bad'));
   }
 
   function dropMoveToasts() {
@@ -290,7 +302,7 @@ export function createApp(deps: AppDeps): App {
   // One ticker for the whole app, alive only while a clock runs. The views draw the seconds themselves.
   function syncTicker() {
     const needed = state.clock.turnEndsAt !== null || state.clock.startsAt !== null;
-    if (needed && tickTimer === null) tickTimer = clock.setTimeout(tick, TICK_MS);
+    if (needed && tickTimer === null) tickTimer = clock.setTimeout(tick, myTurnLeft() < 1000 ? TICK_FAST_MS : TICK_MS);
     if (!needed && tickTimer !== null) {
       clock.clearTimeout(tickTimer);
       tickTimer = null;
@@ -300,18 +312,31 @@ export function createApp(deps: AppDeps): App {
   function tick() {
     tickTimer = null;
     const { startsAt } = state.clock;
-    if (isAuthority() && game) {
-      if (startsAt !== null && clock.now() >= startsAt) {
-        setClock({ startsAt: null });
-        // The first move is an advantage: the draw is made only now, so nothing before Go can hint at it.
-        game = { ...game, currentPlayer: game.players[deps.random() < 0.5 ? 0 : 1] };
-        link?.seatOpen?.(false);
-        commit({ started: true });
-      } else {
-        expireTurn();
-      }
+    if (isAuthority() && game && startsAt !== null && clock.now() >= startsAt) {
+      setClock({ startsAt: null });
+      // The first move is an advantage: the draw is made only now, so nothing before Go can hint at it.
+      game = { ...game, currentPlayer: game.players[deps.random() < 0.5 ? 0 : 1] };
+      link?.seatOpen?.(false);
+      commit({ started: true });
+    } else {
+      playAtBuzzer();
+      expireTurn();
     }
     syncTicker();
+  }
+
+  /** ms left on the clock of my own turn; Infinity when it is not my turn or no clock runs. */
+  const myTurnLeft = () => (state.clock.turnEndsAt === null || !myTurn() ? Infinity : state.clock.turnEndsAt - clock.now());
+
+  /**
+   * My clock is about to reach zero: a finished word on the board that the dictionary knows is played, exactly as Play would. Any
+   * other word loses the turn. A clock only runs while the other player is there, so the word can go out.
+   */
+  function playAtBuzzer() {
+    const { placements, evaluation, unchecked, exchange, awaitingHost } = state.local;
+    if (myTurnLeft() > BUZZER_MS || !evaluation?.ok || unchecked || exchange.active || awaitingHost || placements === buzzed) return;
+    buzzed = placements;
+    actions.play();
   }
 
   // ---- persistence ----
@@ -521,7 +546,9 @@ export function createApp(deps: AppDeps): App {
   /** Authority: passes the turn once its clock ran out, even when the ticker has not fired yet (throttled tab). */
   function expireTurn(): boolean {
     const end = state.clock.turnEndsAt; // null while held
-    if (!game || game.ended || !state.session?.started || end === null || clock.now() < end) return false;
+    if (!game || game.ended || !state.session?.started || end === null) return false;
+    // The guest's clock runs behind mine by the time a message takes: tiles of theirs on the board may be a word on its way.
+    if (clock.now() < end + (state.remoteDraft ? LATE_MS : 0)) return false;
     if (state.role === 'solo' && !touched) {
       // Nobody is playing: the turn waits for the player instead of being passed, so an idle game never ends itself.
       idle = true;
@@ -534,8 +561,10 @@ export function createApp(deps: AppDeps): App {
 
   function act(actor: PlayerId, action: Action): ApplyResult {
     if (!game || !state.session?.started) return { ok: false, error: 'not_your_turn' };
-    // An action that arrives after the deadline loses the turn instead.
-    if (action.type !== 'timeout' && expireTurn()) return { ok: false, error: 'not_your_turn' };
+    // An action that arrives after the deadline loses the turn instead. Not a word of my own: it would be played at the buzzer
+    // anyway, when a sleeping page kept the ticker from doing it in time.
+    const mine = actor === state.me && action.type === 'move';
+    if (action.type !== 'timeout' && !mine && expireTurn()) return { ok: false, error: 'not_your_turn' };
     const before = game;
     const result = applyAction(game, actor, action, words);
     if (!result.ok) return result;
@@ -670,6 +699,8 @@ export function createApp(deps: AppDeps): App {
     set({ link: { status, detail } });
     if (status === 'connected') {
       set({ gone: false });
+      dropToast(leftToast);
+      buzzed = null; // a word sent at the buzzer may have been lost with the old link
       if (state.role === 'client') {
         resync = true;
         return sendHello();
@@ -719,12 +750,13 @@ export function createApp(deps: AppDeps): App {
     if (!s || state.view?.ended) return;
     if (s.started) {
       holdForFriend();
-      return toast(`${nameOf(state.opponent ?? '')} left`);
+      leftToast = toast(`${nameOf(state.opponent ?? '')} left`);
+      return;
     }
     cancelStart();
     if (state.role !== 'host') return; // the gate says it, with the way home
     set({ screen: 'pair' });
-    toast(`${nameOf(state.opponent ?? '')} left`);
+    leftToast = toast(`${nameOf(state.opponent ?? '')} left`);
   }
 
   function pairFailed(text: string, e: unknown) {
