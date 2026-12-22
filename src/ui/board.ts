@@ -8,6 +8,8 @@ import { cellName } from './format';
 import { once, reduced, T } from './motion';
 
 const N = BOARD_SIZE;
+/** Tiles after the seventh share the stagger of a seven-tile word (a catch-up reveals many moves' tiles as one). */
+const MAX_STEPS = 6;
 const START = CENTER * N + CENTER;
 
 const PREMIUM: Record<Premium, { cls: string; mark: string; name: string }> = {
@@ -56,6 +58,7 @@ interface Cell {
 export interface Launch {
   session: string;
   player: PlayerId;
+  moveNumber: number;
   score: number;
 }
 
@@ -175,24 +178,27 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
 
   /**
    * A word was played: my tiles stamp, the opponent's drop in, a +N chip pops on the last tile; a bingo adds the sheen. With
-   * `flight` (this move's place among the render's flights) the chip then flies to the scorer's plaque, else it rises in place.
+   * `flying` the chip then flies to the scorer's plaque, no sooner than `after` ms from now, else it rises in place (null: no
+   * chip). Returns the launch and when it departs.
    */
-  function playMove(e: Extract<UiEvent, { t: 'move' }>, flight: number | null): Launch | null {
+  function playMove(e: Extract<UiEvent, { t: 'move' }>, flying: boolean | null, after: number): { launch: Launch; departs: number } | null {
     const mine = e.by === 'me';
     const cls = mine ? 'stamp' : 'reveal';
-    const step = mine ? T.stagger.stamp : T.stagger.reveal;
+    const n = e.cells.length;
+    // --i times the CSS stagger is each tile's delay: a long catch-up squeezes its tiles into a seven-tile word's time.
+    const squeeze = Math.min(1, MAX_STEPS / Math.max(1, n - 1));
+    const step = (mine ? T.stagger.stamp : T.stagger.reveal) * squeeze;
     const dur = mine ? T.dur.stamp : T.dur.reveal;
     const tiles: HTMLElement[] = [];
     e.cells.forEach((c, i) => {
       const cell = cells[c.y * N + c.x];
       if (!cell || cell.tile.hidden) return;
       const t = cell.tile;
-      t.style.setProperty('--i', String(i));
+      t.style.setProperty('--i', String(i * squeeze));
       if (!mine) t.style.setProperty('--o0', ghostsBefore.has(c.y * N + c.x) ? String(GHOST_ALPHA) : '0');
       beat(t, cls, dur + i * step + SLACK, mine ? 'tStamp' : 'tReveal');
       tiles.push(t);
     });
-    const n = e.cells.length;
     const settled = Math.max(0, n - 1) * step + dur;
     if (e.bingo) {
       for (const t of tiles) {
@@ -202,17 +208,17 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
     }
     const end = e.cells[n - 1];
     const host = end ? cells[end.y * N + end.x]?.btn : null;
-    if (!host) return null;
+    if (!host || flying === null) return null;
     const delay = Math.max(0, n - 1) * step + dur / 2;
-    if (!fly || flight === null || !fly.target(e.player)) {
+    if (!fly || !flying || !fly.target(e.player)) {
       gain(host, e.score, e.bingo, delay);
       return null;
     }
-    // Pop, hold to be read, then fly (each later flight of the same render a beat after the one before).
-    const launch: Launch = { session, player: e.player, score: e.score };
-    const wait = delay + T.dur.pop + T.dur.hold + flight * T.stagger.flight;
-    fly.flights.send(chip(host, e.score, e.bingo, delay, true), wait, () => fly.target(e.player), () => fly.landed(launch));
-    return launch;
+    // Pop, hold to be read, then fly.
+    const launch: Launch = { session, player: e.player, moveNumber: e.moveNumber, score: e.score };
+    const departs = Math.max(after, delay + T.dur.pop + T.dur.hold);
+    fly.flights.send(chip(host, e.score, e.bingo, delay, true), departs, () => fly.target(e.player), () => fly.landed(launch));
+    return { launch, departs };
   }
 
   /** The '+N' chip on the word's last tile, popping after `delay` ms. `flight`: it only pops and stays (flight.ts takes it on). */
@@ -264,11 +270,17 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
     // Chips fly only while the switch is on, motion is not reduced, the page shows and no sheet covers the board.
     const flying =
       !!fly && canFly && s.prefs.scoreFlight && !reduced() && s.ui.sheet === null && document.visibilityState === 'visible';
+    // Catching up on several moves, only each player's newest word has a chip: the earlier ones share one group of tiles, so
+    // there is no word to rise from. Flights leave in the order played, a beat apart.
+    const moves = events.filter((e) => e.t === 'move');
+    const newest = new Map(moves.map((e) => [e.player, e]));
     const launches: Launch[] = [];
-    for (const e of events) {
-      if (e.t !== 'move') continue;
-      const launch = playMove(e, flying ? launches.length : null);
-      if (launch) launches.push(launch);
+    let after = 0;
+    for (const e of moves) {
+      const sent = playMove(e, newest.get(e.player) === e ? flying : null, after);
+      if (!sent) continue;
+      launches.push(sent.launch);
+      after = sent.departs + T.stagger.flight;
     }
     const shown = new Set<number>();
     for (const i of ghosts.keys()) if (cells[i].key.startsWith('ghost|')) shown.add(i);

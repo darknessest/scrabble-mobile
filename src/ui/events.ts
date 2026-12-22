@@ -15,8 +15,8 @@ export type UiEvent =
   | { t: 'deal'; ids: string[]; silent: boolean }
   /** New tiles reached my rack after my move or exchange (ids in rack order). */
   | { t: 'draw'; ids: string[] }
-  /** A word was played; cells in reading order. */
-  | { t: 'move'; by: Who; player: PlayerId; cells: Cell[]; score: number; bingo: boolean }
+  /** A word was played; cells in reading order (of an earlier move in a catch-up: everything else that appeared, or none). */
+  | { t: 'move'; by: Who; player: PlayerId; moveNumber: number; cells: Cell[]; score: number; bingo: boolean }
   | { t: 'pass'; by: Who; player: PlayerId; timeout: boolean }
   | { t: 'exchange'; by: Who; player: PlayerId; count: number }
   /** Two-player: the turn changed hands (after a move, pass, exchange or timeout). */
@@ -87,7 +87,7 @@ function historyEvents(prev: GameView, next: GameView, me: PlayerId | null): UiE
       const isLast = !!last && e.moveNumber === last.moveNumber;
       const cells = isLast ? lastCells : rest;
       if (!isLast) rest = [];
-      out.push({ t: 'move', by, player: e.player, cells, score: e.score, bingo: e.bingo });
+      out.push({ t: 'move', by, player: e.player, moveNumber: e.moveNumber, cells, score: e.score, bingo: e.bingo });
     }
   }
   return out;
