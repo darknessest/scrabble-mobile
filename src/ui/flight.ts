@@ -19,7 +19,8 @@ export interface Flights {
   layer: HTMLElement;
   /**
    * Flies `chip` (on the board, popping in place) to `target()` after `wait` ms; `target` is read, and both are measured, at
-   * flight start. `land` runs exactly once: as the chip reaches the score, or at once when the flight is settled or cannot start.
+   * flight start. It never leaves before a chip sent earlier: at least T.stagger.flight after that one's departure. `land` runs
+   * exactly once: as the chip reaches the score, or at once when the flight is settled or cannot start.
    */
   send(chip: HTMLElement, wait: number, target: () => Element | null, land: () => void): void;
   /** Lands every flight now: the chips go, and each `land` runs. */
@@ -44,6 +45,8 @@ interface Flight {
 export function createFlights(): Flights {
   const layer = h('div', { class: 'flights', 'aria-hidden': 'true' });
   const live = new Set<Flight>();
+  /** When the last chip sent leaves the board (performance.now()). */
+  let departure = 0;
 
   function send(chip: HTMLElement, wait: number, target: () => Element | null, land: () => void): void {
     let timer = 0;
@@ -97,8 +100,10 @@ export function createFlights(): Flights {
       travel.addEventListener('finish', end);
       timer = window.setTimeout(end, T.dur.flight + SLACK);
     }
+    const now = performance.now();
+    departure = Math.max(now + wait, live.size ? departure + T.stagger.flight : 0);
     live.add(flight);
-    timer = window.setTimeout(start, wait);
+    timer = window.setTimeout(start, departure - now);
   }
 
   function settle(onlyAloft = false): void {

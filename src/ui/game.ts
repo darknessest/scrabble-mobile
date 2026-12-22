@@ -100,12 +100,12 @@ function scoreTicker(sc: HTMLElement, onRelease: () => void, onLate: () => void)
       }
       if (aloft === 0 && value !== goal) count(value);
     },
-    /** A flight for `seat` landed with `score`: count up by it, or to the latest value once none is left. Returns whether some are. */
-    land(seat: string, score: number): boolean {
+    /** A flight for `seat` landed: count up to `total`, or to the latest value once none is left. Returns whether some are. */
+    land(seat: string, total: number): boolean {
       if (seat !== key || aloft === 0) return false;
       aloft -= 1;
       if (aloft === 0) release();
-      else count(goal + score);
+      else count(total);
       return aloft > 0;
     }
   };
@@ -193,8 +193,10 @@ export function createGame(app: { getState(): AppState; actions: AppActions }): 
   // ---- scoreboard ----
   const bagCount = h('span');
   const bag = h('button', { class: 'bag', onclick: () => a.openSheet('bag') }, icon('bag'), bagCount);
-  const me = plaque(false, () => lastLine(app.getState(), 0), () => flights.settle());
-  const opp = plaque(true, () => lastLine(app.getState(), 1), () => flights.settle());
+  /** The state on screen. A chip lands between renders, when the store may already hold a word whose own chip has not left yet. */
+  let shown = app.getState();
+  const me = plaque(false, () => lastLine(0), () => flights.settle());
+  const opp = plaque(true, () => lastLine(1), () => flights.settle());
   const plaques = [me, opp];
   /** The plaque showing `id`'s score (seats: me first, then the opponent). */
   const plaqueOf = (id: PlayerId) => plaques[seats(app.getState()).indexOf(id)] ?? null;
@@ -221,7 +223,7 @@ export function createGame(app: { getState(): AppState; actions: AppActions }): 
     // With another word still in the air, the last-turn line shows the one that just landed.
     landed: (f) =>
       plaques.forEach((p, i) => {
-        if (p.ticker.land(seatKey(f.session, f.player), f.score)) lastLine(app.getState(), i, f.moveNumber);
+        if (p.ticker.land(seatKey(f.session, f.player), f.total)) lastLine(i, f.moveNumber);
       })
   };
   const board = createBoard((x, y) => {
@@ -414,6 +416,7 @@ export function createGame(app: { getState(): AppState; actions: AppActions }): 
   }
 
   function updateHud(s: AppState, ev: UiEvent[], launched: Launch[]): void {
+    shown = s;
     const v = s.view;
     const started = s.session?.started ?? false;
     const n = v?.bagCount ?? 0;
@@ -435,7 +438,7 @@ export function createGame(app: { getState(): AppState; actions: AppActions }): 
       p.el.classList.toggle('on', on);
       show(p.lost, i === 1 && !linked);
       // The last-turn line changes with the score: once its chip has landed, when one is flying here.
-      if (!p.ticker.waiting()) lastLine(s, i);
+      if (!p.ticker.waiting()) lastLine(i);
     });
     for (const e of ev) {
       if (e.t !== 'pass' && e.t !== 'exchange') continue;
@@ -448,10 +451,10 @@ export function createGame(app: { getState(): AppState; actions: AppActions }): 
   }
 
   /** The plaque's last-turn line under the score (seat i: 0 me, 1 the opponent), up to move `upTo`. */
-  function lastLine(s: AppState, i: number, upTo = Infinity): void {
-    const id = seats(s)[i];
+  function lastLine(i: number, upTo = Infinity): void {
+    const id = seats(shown)[i];
     if (!id) return;
-    const lastTurn = s.view?.history.filter((e) => e.player === id && e.moveNumber <= upTo).at(-1) ?? null;
+    const lastTurn = shown.view?.history.filter((e) => e.player === id && e.moveNumber <= upTo).at(-1) ?? null;
     list(plaques[i].last, entryKey(lastTurn), () => entryNodes(lastTurn));
   }
 

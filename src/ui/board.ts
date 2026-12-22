@@ -59,7 +59,8 @@ export interface Launch {
   session: string;
   player: PlayerId;
   moveNumber: number;
-  score: number;
+  /** The player's score with this word in it: what the plaque counts to when the chip lands. */
+  total: number;
 }
 
 /** The score flight's ends that the game screen owns: the plaques, and the layer the chips fly in. */
@@ -178,10 +179,10 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
 
   /**
    * A word was played: my tiles stamp, the opponent's drop in, a +N chip pops on the last tile; a bingo adds the sheen. With
-   * `flying` the chip then flies to the scorer's plaque, no sooner than `after` ms from now, else it rises in place (null: no
-   * chip). Returns the launch and when it departs.
+   * `total` (the scorer's score now) the chip then flies to their plaque, else it rises in place. An `earlier` word of a
+   * catch-up has no chip.
    */
-  function playMove(e: Extract<UiEvent, { t: 'move' }>, flying: boolean | null, after: number): { launch: Launch; departs: number } | null {
+  function playMove(e: Extract<UiEvent, { t: 'move' }>, total: number | null, earlier: boolean): Launch | null {
     const mine = e.by === 'me';
     const cls = mine ? 'stamp' : 'reveal';
     const n = e.cells.length;
@@ -208,17 +209,17 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
     }
     const end = e.cells[n - 1];
     const host = end ? cells[end.y * N + end.x]?.btn : null;
-    if (!host || flying === null) return null;
+    if (!host || earlier) return null;
     const delay = Math.max(0, n - 1) * step + dur / 2;
-    if (!fly || !flying || !fly.target(e.player)) {
+    if (!fly || total === null || !fly.target(e.player)) {
       gain(host, e.score, e.bingo, delay);
       return null;
     }
     // Pop, hold to be read, then fly.
-    const launch: Launch = { session, player: e.player, moveNumber: e.moveNumber, score: e.score };
-    const departs = Math.max(after, delay + T.dur.pop + T.dur.hold);
-    fly.flights.send(chip(host, e.score, e.bingo, delay, true), departs, () => fly.target(e.player), () => fly.landed(launch));
-    return { launch, departs };
+    const launch: Launch = { session, player: e.player, moveNumber: e.moveNumber, total };
+    const wait = delay + T.dur.pop + T.dur.hold;
+    fly.flights.send(chip(host, e.score, e.bingo, delay, true), wait, () => fly.target(e.player), () => fly.landed(launch));
+    return launch;
   }
 
   /** The '+N' chip on the word's last tile, popping after `delay` ms. `flight`: it only pops and stays (flight.ts takes it on). */
@@ -270,17 +271,13 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
     // Chips fly only while the switch is on, motion is not reduced, the page shows and no sheet covers the board.
     const flying =
       !!fly && canFly && s.prefs.scoreFlight && !reduced() && s.ui.sheet === null && document.visibilityState === 'visible';
-    // Catching up on several moves, only each player's newest word has a chip: the earlier ones share one group of tiles, so
-    // there is no word to rise from. Flights leave in the order played, a beat apart.
+    // Catching up on several moves, only the newest word has a chip: the board knows its squares, while the earlier words share
+    // one group of tiles, and their points are old news. Their plaques count at once.
     const moves = events.filter((e) => e.t === 'move');
-    const newest = new Map(moves.map((e) => [e.player, e]));
     const launches: Launch[] = [];
-    let after = 0;
     for (const e of moves) {
-      const sent = playMove(e, newest.get(e.player) === e ? flying : null, after);
-      if (!sent) continue;
-      launches.push(sent.launch);
-      after = sent.departs + T.stagger.flight;
+      const launch = playMove(e, flying ? (v?.scores[e.player] ?? 0) : null, e.moveNumber !== v?.lastMove?.moveNumber);
+      if (launch) launches.push(launch);
     }
     const shown = new Set<number>();
     for (const i of ghosts.keys()) if (cells[i].key.startsWith('ghost|')) shown.add(i);
