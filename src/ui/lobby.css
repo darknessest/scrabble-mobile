@@ -39,7 +39,7 @@
 .rules.paper { justify-content: flex-start; }
 .rules.paper .rc { background: rgba(42, 29, 16, 0.06); color: var(--paper-ink); }
 .rules.paper .rc > .ico:not(.cv) { color: var(--paper-2); }
-.rules.paper.ro .rc { height: 32px; border-radius: 99px; font-size: 14px; font-weight: 650; }
+.rules.paper.ro .rc { height: 32px; border-radius: 99px; font-size: calc(14px * var(--fs, 1)); font-weight: 650; }
 .rules.paper .rc .dbar { background: rgba(42, 29, 16, 0.12); }
 .rules.paper .rc.derr { box-shadow: inset 0 0 0 2px var(--bad); }
 
@@ -56,23 +56,87 @@
 /* Avatar 48 + name 44 + check 16 + gaps: the column keeps its height while the check is hidden, so a Ready mark shifts nothing. */
 .gp { gap: 2px; min-height: 112px; }
 .gp .nm {
-  display: block; width: min(104px, calc((100vw - 188px) / 2)); height: 44px; line-height: 44px; text-align: center; font-size: 16px; font-weight: 700;
+  display: block; width: min(140px, calc((100vw - 188px) / 2)); height: 44px; line-height: 44px; text-align: center; font-size: 16px; font-weight: 700;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 /* My own name is a borderless field: tap it to edit in place. */
 .gp input.nm {
-  padding: 0 2px; margin: 0; border: 0; border-bottom: 1.5px dashed rgba(243, 236, 218, 0.35); border-radius: 0; background: none; color: var(--ink);
+  padding: 1.5px 2px 0; margin: 0; border: 0; border-bottom: 1.5px dashed rgba(243, 236, 218, 0.35); border-radius: 0; background: none; color: var(--ink);
   outline: none; -webkit-appearance: none; appearance: none; -webkit-user-select: text; user-select: text;
 }
 .gp input.nm:focus { border-bottom: 2px solid var(--gold); }
-.gp input.nm::placeholder { color: rgba(185, 207, 194, 0.6); }
+/* No name yet: the field asks for one, and its underline draws in gold once. */
+.nmw { position: relative; display: block; }
+.nmw .ph { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; gap: 4px; font-size: 15px; white-space: nowrap; color: rgba(185, 207, 194, 0.8); pointer-events: none; }
+.nmw .ph .ico { width: 14px; height: 14px; }
+.nmw.empty .ph { display: flex; }
+.nmw.empty::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--gold); pointer-events: none; animation: nmDraw 220ms var(--ease-out) backwards; }
+@keyframes nmDraw { from { scale: 0 1; } }
+/* The friend is not here: an empty seat, with the way back to the invite between it and the ring. */
+.gp .ava { transition: opacity 160ms; }
+.gp.away .ava { opacity: 0.4; }
+.gp .inv { position: absolute; top: 2px; right: calc(50% + 28px); }
 .gp .ok.pop { animation: okpop 200ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)) both; }
 @keyframes okpop { from { scale: 0.4; opacity: 0; } 60% { scale: 1.1; opacity: 1; } to { scale: 1; } }
 .ring .dg { display: block; }
+/* The ring's halves (createRing): each side clips a half circle that turns into view. */
+.ring .half { position: absolute; top: 0; bottom: 0; width: 50%; overflow: hidden; }
+.ring .half.l { left: 0; }
+.ring .half.r { right: 0; }
+.ring .arc { position: absolute; top: 0; width: 96px; height: 96px; border: 4px solid var(--gold); border-radius: 50%; }
+.ring .half.l .arc { left: 0; clip-path: inset(0 50% 0 0); }
+.ring .half.r .arc { right: 0; clip-path: inset(0 0 0 50%); }
+/* The status line keeps its line, so nothing above it moves when it starts or stops talking. */
+.ready .sub { min-height: 20px; }
+.ready .sub:empty { display: block; }
+.ready .sub.in { animation: fade 160ms ease-out; }
 .ring .dg.settle { animation: dsettle 250ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)) both; }
 @keyframes dsettle { from { scale: 1.3; opacity: 0.4; } }
 
+/* Go: the last digit on its own above the leaving gate, centred where it was. */
+.dg.gone {
+  position: absolute; z-index: 1; translate: -50% -50%; font-size: 46px; font-weight: 850; line-height: 1; font-variant-numeric: tabular-nums; pointer-events: none;
+  animation: dgone 220ms ease-out both;
+}
+@keyframes dgone { to { scale: 1.5; opacity: 0; } }
+
 /* ---------- game over ---------- */
+/* Two columns share their rows, whatever each has to show: crown, name, score, adjustment, best word; the series between the
+   scores. A solo game only has its best word here. */
+.finals { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); justify-items: center; align-items: center; width: min(100%, 380px); color: var(--ink-2); }
+.finals:empty { display: none; }
+.fp { display: contents; font-weight: 650; }
+.fp > * { grid-column: var(--c); }
+.fp > .crn { grid-row: 1; width: 26px; height: 26px; color: var(--gold); animation: crnIn 160ms var(--ease-out); }
+@keyframes crnIn { from { opacity: 0; translate: 0 -4px; } }
+.fn { grid-row: 2; position: relative; max-width: 100%; }
+.fn > span:first-child { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp.win .fn { color: var(--gold-hi); }
+/* Beside the name, not in its line: it stays centred over the score when a mark comes or goes. */
+.mk { position: absolute; left: calc(100% + 5px); top: 50%; translate: 0 -50%; display: flex; gap: 3px; }
+.mk .ok { color: #3dbe74; }
+.mk .ok.pop { animation: okpop 200ms var(--ease-out) both; }
+.mk .lost { color: var(--bad-soft); }
+.fp > b { grid-row: 3; font-size: 30px; font-weight: 800; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.fp.win > b { color: var(--ink); }
+.fp small { grid-row: 4; font-size: 13px; font-variant-numeric: tabular-nums; }
+.fp > .bw { grid-row: 5; margin-top: 6px; }
+.series { grid-column: 2; grid-row: 3; padding: 0 10px; font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ink); }
+.finals > .bw { grid-column: 1 / -1; }
+.bw { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-height: 22px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.bw b { max-width: 96px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; letter-spacing: 0.01em; color: var(--ink); }
+.bw .ico { width: 14px; height: 14px; }
+.bw.bingo { padding: 0 8px; border-radius: 99px; background: var(--gold); color: var(--gold-ink); }
+.bw.bingo b { color: inherit; }
+.time { display: flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
+/* The big button takes what Board leaves, so neither moves when its words change. */
+.acts { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; width: min(100%, 330px); }
+@media (max-height: 500px) {
+  .fp > .crn { width: 20px; height: 20px; }
+  .fn, .fp small, .bw { font-size: 13px; }
+  .fp > b { font-size: 24px; line-height: 1.1; }
+  .fp > .bw { margin-top: 2px; }
+}
 .crownw { display: block; }
 .crownw.drop { animation: cdrop 260ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)) both; }
 @keyframes cdrop { from { translate: 0 -8px; opacity: 0; } 70% { translate: 0 1.5px; opacity: 1; } to { translate: 0 0; } }
@@ -82,6 +146,8 @@
 /* ---------- Home: press feel on the mode tiles ---------- */
 .mode { transition: scale 160ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)), filter 160ms; }
 .mode:active { transform: none; scale: 0.97; filter: brightness(0.96); transition-duration: 80ms; }
+/* A cold start sets the three tiles down on their ledge, with the rack's arrival (tiles.css). */
+.mode.set { animation: rtRise 200ms var(--spring) calc(var(--i, 0) * 45ms) backwards; }
 
 @media (prefers-reduced-motion: reduce) {
   /* The rules flash is a colour cue, not movement: it keeps its length. Pressing only darkens. */

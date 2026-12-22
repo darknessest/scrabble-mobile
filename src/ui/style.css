@@ -10,7 +10,7 @@
   --dl: #a9d5ee; --dl-ink: #173a5e;
   --tile: #f8ebc9; --tile-2: #ebd3a0; --tile-edge: #b98e52; --tile-ink: #2a1d10; --blank-ink: #9b3b2a;
   --last: #fbe29a; --last-2: #f1cf72; --last-ring: #c98a1c;
-  --ok: #177a42; --bad: #b3261e; --bad-soft: #f4c7c1;
+  --ok: #177a42; --bad: #b3261e; --bad-soft: #f4c7c1; --low: #ffb1a5;
   --wood: #7a4c2a; --wood-2: #4f2f18;
   --paper: #f6efde; --paper-ink: #2a1d10; --paper-2: #6b5b45; --rule: #e2d6bc; --margin: #d9736a;
   --scrim: rgba(8, 22, 16, 0.62);
@@ -34,6 +34,8 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; }
+/* Installed on an iPhone, 100% and 100dvh stop short of the home indicator until the page itself is as tall as the screen. */
+@media (display-mode: standalone) { html, body { height: 100lvh; } }
 body {
   background: radial-gradient(130% 90% at 50% 38%, var(--felt-hi) 0%, var(--felt) 55%, var(--felt-lo) 100%) fixed var(--felt);
   color: var(--ink);
@@ -56,13 +58,16 @@ svg { display: block; }
 .vh { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .mono { font-family: var(--mono); }
 :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 8px; }
+/* A dark ring around the gold one: gold alone is lost on cream and paper. What has a shadow of its own stands on felt, or draws the
+   ring itself (tiles and squares below). */
+:where(button, a, input[type='checkbox']):focus-visible { box-shadow: 0 0 0 6px var(--gold-ink); }
 
 .screen { position: fixed; inset: 0; height: var(--vh); }
 
 /* ---------- shared controls ---------- */
 .ib { position: relative; width: 44px; height: 44px; flex: none; border-radius: 12px; display: grid; place-items: center; color: var(--ink); background: rgba(243, 236, 218, 0.07); }
-.ib:active { background: rgba(243, 236, 218, 0.16); }
-.ib:disabled { opacity: 0.36; }
+.ib:not([aria-disabled='true']):active { background: rgba(243, 236, 218, 0.16); }
+.ib:disabled, .ib[aria-disabled='true'] { opacity: 0.36; }
 .ib.flat { background: none; }
 .ib.upd::after { content: ''; position: absolute; top: 9px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--gold); }
 .play {
@@ -70,10 +75,12 @@ svg { display: block; }
   background: var(--gold); color: var(--gold-ink); font-weight: 800; font-size: 17px; letter-spacing: 0.01em; white-space: nowrap;
   box-shadow: inset 0 -3px 0 var(--gold-edge), 0 4px 12px rgba(0, 0, 0, 0.25); transition: transform 0.12s;
 }
-.play:active { transform: translateY(1px); }
+.play:not([aria-disabled='true']):active { transform: translateY(1px); }
 .play > span:not(.pts) { overflow: hidden; text-overflow: ellipsis; }
 .play .pts { background: rgba(42, 26, 10, 0.14); padding: 2px 8px; border-radius: 99px; font-variant-numeric: tabular-nums; }
-.play:disabled, .play.off { background: rgba(243, 236, 218, 0.1); color: var(--ink-2); box-shadow: none; }
+.play:disabled, .play[aria-disabled='true'], .play.off { background: rgba(243, 236, 218, 0.1); color: var(--ink-2); box-shadow: none; }
+/* My turn with nothing placed yet (two players): lit, unlike the button that waits for the friend. */
+.play.mine { color: var(--ink); box-shadow: inset 0 0 0 1.5px rgba(232, 184, 61, 0.45); }
 .play.bad { background: transparent; color: var(--bad-soft); box-shadow: inset 0 0 0 2px #c0503f; }
 /* The friend wants a rematch: a ring leaves the button again and again (the results stage and the dock share it). */
 .play.calling { position: relative; }
@@ -106,6 +113,8 @@ svg { display: block; }
   --rack-h: calc(var(--t) + 14px);
   --dock-h: 52px;
   --hud-h: 52px;
+  /* What a name or a last word may take: up to the middle, since the clock stands beside the score, between those two lines. */
+  --half: calc((100vw - var(--sl) - var(--sr)) / 2 - var(--padx) - 57px);
   --bs: min(calc(100vw - var(--sl) - var(--sr) - 2 * var(--padx)),
     calc(var(--vh) - var(--st) - var(--sb) - 2 * var(--pady) - var(--hud-h) - var(--rack-h) - var(--dock-h) - 3 * var(--gap)));
   display: grid;
@@ -123,16 +132,17 @@ svg { display: block; }
 .bag .ico { width: 18px; height: 18px; }
 .plq { position: relative; display: flex; flex-direction: column; gap: 2px; padding-bottom: 7px; min-width: 0; }
 .plq.r { align-items: flex-end; text-align: right; }
-.plq .nm { font-size: 12px; font-weight: 650; color: var(--ink-2); letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; display: flex; align-items: center; gap: 4px; }
+.plq .nm { font-size: 12px; font-weight: 650; color: var(--ink-2); letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: max-content; max-width: var(--half); display: flex; align-items: center; gap: 4px; }
 .plq .nm span { overflow: hidden; text-overflow: ellipsis; }
 .plq .nm .lost { width: 14px; height: 14px; color: var(--bad-soft); }
+.plq .nm .crn { width: 16px; height: 16px; color: var(--gold-hi); }
 .plq .sc { font-size: 24px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; color: var(--ink-2); }
-.plq .lw { display: none; align-items: center; gap: 4px; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; min-height: 16px; }
+.plq .lw { display: none; align-items: center; gap: 4px; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; min-height: max(16px, 1.3em); width: max-content; max-width: var(--half); }
 .plq .lw b { font-weight: 700; letter-spacing: 0.04em; overflow: hidden; text-overflow: ellipsis; }
 .plq .lw span::before { content: '+'; }
 .plq .lw .ico + span::before { content: ''; }
 .plq.on .nm { color: var(--gold-hi); }
-.plq.on .sc { color: var(--ink); }
+.plq.on .sc, .hud.solo .sc { color: var(--ink); }
 .plq.on::after { content: ''; position: absolute; bottom: 0; left: 0; width: 28px; height: 3px; border-radius: 2px; background: var(--gold); }
 .plq.r.on::after { left: auto; right: 0; }
 .mid { display: flex; flex-direction: column; align-items: center; padding-bottom: 7px; min-width: 24px; }
@@ -141,9 +151,10 @@ svg { display: block; }
 .tm .car.l { border-right-color: var(--gold); border-left-width: 0; }
 .tm .car.r { border-left-color: var(--gold); border-right-width: 0; }
 .mid[data-turn='0'] .car.l, .mid[data-turn='1'] .car.r { visibility: visible; }
-.mid[data-turn='0'] .tm { color: var(--gold-hi); }
-.mid[data-turn='-1'] .tm { color: var(--ink-2); }
-.mid.low .clk { color: #ff8a7a; animation: pulse 1s ease-in-out infinite; }
+.mid[data-turn='0'] .tm, .mid[data-turn='solo'] .tm { color: var(--gold-hi); }
+.mid:not([data-turn]) .tm { color: var(--ink-2); }
+/* The last seconds (game.ts beats the digits once a second; on my own turn the ledge's lip runs out in the same colour). */
+.mid.low .clk { color: var(--low); }
 
 /* ---- board ---- */
 .zone { grid-area: board; justify-self: center; align-self: end; width: var(--bs); height: var(--bs); position: relative; container-type: inline-size; }
@@ -155,9 +166,11 @@ svg { display: block; }
 }
 .c {
   position: relative; min-width: 0; min-height: 0; background: var(--sq); border-radius: max(1px, 0.35cqw); display: grid; place-items: center;
-  font-size: 2.05cqw; font-weight: 800; letter-spacing: 0.02em; line-height: 1; color: transparent;
+  font-size: 2.05cqw; font-weight: 800; letter-spacing: 0.02em; line-height: 1; color: transparent; cursor: default;
 }
-.c:focus-visible { outline-offset: 0; z-index: 3; }
+.armed .c:not(.full) { cursor: pointer; }
+.c:focus-visible { outline-offset: 0; z-index: 3; box-shadow: none; }
+.c:focus-visible::after, .rt:focus-visible::after { content: ''; position: absolute; inset: -4px; z-index: 6; border: 2px solid var(--gold-ink); border-radius: 4px; pointer-events: none; }
 .c.tw { background: var(--tw); color: var(--tw-ink); }
 .c.dw { background: var(--dw); color: var(--dw-ink); }
 .c.tl { background: var(--tl); color: var(--tl-ink); }
@@ -168,21 +181,37 @@ svg { display: block; }
   .c .g:not(.star) { display: none; }
   .c[data-drop] .g:not(.star) { display: block; }
 }
-/* Drop target: the square keeps its premium colour (and shows its label even on small boards) inside a gold ring. */
-.c[data-drop] { box-shadow: inset 0 0 0 max(2px, 0.45cqw) var(--gold); }
+/* The typing cursor: the next letter goes here, and the word runs on where the arrow points. The arrow is in the ink the square's own
+   label is printed in: gold cannot be read on cream. */
+.mark { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; border-radius: inherit; color: var(--gold-ink); box-shadow: inset 0 0 0 max(2px, 0.55cqw) var(--gold); pointer-events: none; }
+.c:is(.tw, .dw, .tl, .dl) .mark { color: inherit; }
+.mark .tip { width: 55%; height: 55%; stroke-width: 3.4; transition: rotate 120ms var(--ease-out); }
+.c.down .tip { rotate: 90deg; }
+.c.cur .g, .c.full .tip { visibility: hidden; }
+/* Drop target: the square keeps its premium colour (and shows its label even on small boards); the gold ring runs outside it, so
+   it shows around the tile that floats over it. */
+.c[data-drop] { z-index: 3; box-shadow: 0 0 0 max(2px, 0.45cqw) var(--gold); }
 .tile {
   position: absolute; inset: 0; z-index: 1; border-radius: max(2px, 0.55cqw); display: grid; place-items: center;
   background: linear-gradient(var(--tile), var(--tile-2)); color: var(--tile-ink); font-weight: 800; font-size: 4.3cqw; line-height: 1;
   box-shadow: inset 0 calc(-1 * max(1.5px, 0.35cqw)) 0 var(--tile-edge), 0 0.15cqw 0.35cqw rgba(60, 35, 10, 0.35);
 }
-.tile i { position: absolute; right: 0.42cqw; bottom: 0.38cqw; font-style: normal; font-size: max(6px, 1.7cqw); font-weight: 700; letter-spacing: -0.06em; }
+.tile i { position: absolute; right: 0.2cqw; bottom: 0.28cqw; font-style: normal; font-size: clamp(6px, 2.05cqw, max(8px, 1.7cqw)); font-weight: 700; letter-spacing: -0.06em; }
+/* Worth 10: two digits need the corner to themselves, or the tail of Q and Щ runs into them. */
+.tile.ten b { transform: translateX(-0.4cqw) scale(0.94); }
+.tile.ten i { right: 0.1cqw; bottom: 0.2cqw; font-size: max(6px, 1.7cqw); letter-spacing: -0.09em; }
 .tile.bl b { color: var(--blank-ink); }
 .tile.last { background: linear-gradient(var(--last), var(--last-2)); box-shadow: inset 0 0 0 max(1.5px, 0.3cqw) var(--last-ring), 0 0.15cqw 0.35cqw rgba(60, 35, 10, 0.35); }
+/* My word in progress. Gold means "being placed", green "checked and fine", red "does not count" (data-word: see WordLook). */
 .tile.pend {
-  z-index: 2; transform: translateY(-0.25cqw); touch-action: none;
-  box-shadow: 0 0 0 max(2px, 0.38cqw) var(--ok), inset 0 calc(-1 * max(1.5px, 0.35cqw)) 0 var(--tile-edge), 0 0.5cqw 0.9cqw rgba(0, 0, 0, 0.35);
+  --ring: var(--gold);
+  z-index: 2; transform: translateY(-0.25cqw); touch-action: none; cursor: grab;
+  box-shadow: 0 0 0 max(2px, 0.38cqw) var(--ring), inset 0 calc(-1 * max(1.5px, 0.35cqw)) 0 var(--tile-edge), 0 0.5cqw 0.9cqw rgba(0, 0, 0, 0.35);
 }
-.bad .tile.pend { background: linear-gradient(#f8e3d9, #efcbbe); box-shadow: 0 0 0 max(2px, 0.38cqw) var(--bad), 0 0.5cqw 0.9cqw rgba(0, 0, 0, 0.3); }
+[data-word='ok'] .tile.pend { --ring: var(--ok); }
+[data-word='refused'] .tile.pend { --ring: var(--bad); }
+/* A word the dictionary does not know: every tile of it, committed ones too, keeps its own face inside the red ring. */
+.c.bad .tile { z-index: 2; outline: max(2px, 0.38cqw) solid var(--bad); }
 .tile.ghost {
   background: rgba(248, 235, 201, 0.42); color: rgba(42, 29, 16, 0.6); box-shadow: none;
   outline: max(1.5px, 0.3cqw) dashed rgba(42, 29, 16, 0.5); outline-offset: calc(-1 * max(1.5px, 0.3cqw)); animation: breathe 1.8s ease-in-out infinite;
@@ -191,26 +220,47 @@ svg { display: block; }
 @keyframes breathe { 50% { opacity: 0.55; } }
 .tile.q { z-index: 2; box-shadow: 0 0 0 max(2px, 0.38cqw) var(--gold), 0 0.5cqw 0.9cqw rgba(0, 0, 0, 0.35); animation: pulse 1.2s ease-in-out infinite; }
 .tile[data-lift], .tile[data-land] { opacity: 0.3; }
-.badge {
-  position: absolute; z-index: 4; left: 72%; top: 62%; padding: 0.35cqw 1cqw; border-radius: 99px; background: var(--ok); color: #fff;
-  font-size: max(10px, 2.5cqw); font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
-  pointer-events: none;
+/* The word's score while it is built, and the '+N' chip once it is played (tiles.css), sit at the end of the word: above an
+   across word, right of a down word, turned back inside at the edge of the board (data-edge: see wordEnd). */
+.badge, .gain {
+  --ax: -50%; --ay: 0px;
+  position: absolute; left: 50%; bottom: 88%; translate: var(--ax) var(--ay); padding: 0.35cqw 1cqw; border-radius: 99px;
+  font-size: max(10px, 2.5cqw); font-weight: 800; line-height: 1.2; letter-spacing: 0; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none;
 }
-.bad .badge { background: var(--bad); }
+[data-edge='b'] { top: 88%; bottom: auto; }
+[data-edge='r'], [data-edge='l'] { --ax: 0px; --ay: -50%; top: 50%; bottom: auto; }
+[data-edge='r'] { left: 88%; }
+[data-edge='l'] { left: auto; right: 88%; }
+.badge { z-index: 4; background: var(--ok); color: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3); }
+[data-word='unchecked'] .badge { background: var(--gold); color: var(--gold-ink); }
+[data-word='wrong'] .badge, [data-word='refused'] .badge { background: var(--bad); }
 
-/* ---- rack: tiles standing on a wooden ledge ---- */
+/* ---- rack: tiles standing behind the lip of a wooden ledge ---- */
 .rack { grid-area: rack; position: relative; display: flex; justify-content: center; align-items: flex-start; gap: 4px; padding: 0 8px; touch-action: none; }
 .rack::after {
-  content: ''; position: absolute; z-index: 0; left: 0; right: 0; bottom: 0; height: 22px; border-radius: 7px;
-  background: linear-gradient(var(--wood), var(--wood-2)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 4px 10px rgba(0, 0, 0, 0.3);
+  content: ''; position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; height: 18px; border-radius: 7px; pointer-events: none;
+  background: linear-gradient(var(--wood), var(--wood-2));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 -1px 2px rgba(40, 20, 5, 0.35), 0 4px 10px rgba(0, 0, 0, 0.3);
 }
-.rack[data-drop]::after { box-shadow: 0 0 0 2px var(--gold), 0 4px 10px rgba(0, 0, 0, 0.3); }
+/* My turn (two players): a gold lip along the ledge's top edge, for as long as it lasts. The last seconds of any turn of mine
+   drain it (rack.ts scales it). */
+.rack::before {
+  content: ''; position: absolute; z-index: 3; left: 6px; right: 6px; bottom: 16px; height: 2px; border-radius: 1px; pointer-events: none;
+  background: var(--gold-hi); opacity: 0; transition: opacity 160ms, background-color 0s 160ms;
+}
+.rack.mine::before, .rack.low::before { opacity: 1; transition: none; }
+.rack.low::before { background-color: var(--low); }
 .rt, .fly {
   position: relative; z-index: 1; width: var(--t); height: var(--t); flex: none; border-radius: 7px; display: grid; place-items: center;
-  background: linear-gradient(var(--tile), var(--tile-2)); color: var(--tile-ink); font-weight: 800; font-size: calc(var(--t) * 0.5); line-height: 1;
-  box-shadow: inset 0 -3px 0 var(--tile-edge), 0 2px 3px rgba(40, 20, 5, 0.45); transition: transform 0.15s;
+  background: linear-gradient(var(--tile), var(--tile-2)); color: var(--tile-ink); font-weight: 800; font-size: calc(var(--t) * 0.58); line-height: 1;
+  box-shadow: inset 0 -3px 0 var(--tile-edge), 0 2px 3px rgba(40, 20, 5, 0.45); transition: transform 0.15s, filter 220ms, translate 120ms ease-out;
 }
-.rt i, .fly i { position: absolute; right: 5px; bottom: 5px; font-style: normal; font-size: calc(var(--t) * 0.22); font-weight: 700; }
+.rt:not(.well) { cursor: grab; }
+/* While I wait for the friend my tiles step back; they stay usable for planning. */
+.rack.wait .rt:not(.well) { filter: brightness(0.86) saturate(0.92); }
+.rt i, .fly i { position: absolute; right: 4px; bottom: 6px; font-style: normal; font-size: calc(var(--t) * 0.22); font-weight: 700; }
+.rt.ten b, .fly.ten b { transform: translateX(-2px); }
+.rt.ten i, .fly.ten i { right: 2px; font-size: calc(var(--t) * 0.2); letter-spacing: -0.06em; }
 .rt.bl b, .fly.bl b { color: var(--blank-ink); }
 .rt.well { background: rgba(0, 0, 0, 0.16); box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.35); }
 .rt.sel { transform: translateY(-8px); box-shadow: 0 0 0 3px var(--gold), inset 0 -3px 0 var(--tile-edge), 0 6px 10px rgba(0, 0, 0, 0.35); }
@@ -220,62 +270,81 @@ svg { display: block; }
   background: var(--gold) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232A1A0A' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/12px no-repeat;
 }
 .rt[data-lift], .rt[data-land]:not(.well) { opacity: 0.3; }
-/* The floating tile: drag.ts sets its translate (follows the finger) and scale (eases to the board's tile size over the board). */
-.fly { position: fixed; z-index: 50; left: 0; top: 0; pointer-events: none; transition: scale 0.12s var(--ease-out); box-shadow: 0 0 0 3px var(--gold), inset 0 -3px 0 var(--tile-edge), 0 12px 22px rgba(0, 0, 0, 0.45); }
+/* Dragged over the rack, the other tiles part (rack.ts moves them) and the slot the tile would take is ringed. */
+.rt[data-lift], .rt[data-land], .rack.still .rt { transition-property: transform, filter; }
+.rt[data-lift] { z-index: 0; }
+.rt[data-drop] { opacity: 1; color: transparent; background: rgba(0, 0, 0, 0.16); box-shadow: 0 0 0 2px var(--gold); }
+/* The floating tile: drag.ts sets its translate (follows the finger) and scale (eases to the board's tile size over the board).
+   It covers the square it is over, so its ring takes that square's premium colour. */
+.fly {
+  --ring: var(--gold);
+  position: fixed; z-index: 50; left: 0; top: 0; pointer-events: none; transition: scale 0.12s var(--ease-out);
+  box-shadow: 0 0 0 3px var(--ring), 0 0 0 4px rgba(0, 0, 0, 0.35), inset 0 -3px 0 var(--tile-edge), 0 12px 22px rgba(0, 0, 0, 0.45);
+}
+.fly[data-sq='tw'] { --ring: var(--tw); }
+.fly[data-sq='dw'] { --ring: var(--dw); }
+.fly[data-sq='tl'] { --ring: var(--tl); }
+.fly[data-sq='dl'] { --ring: var(--dl); }
+[data-grabbing], [data-grabbing] * { cursor: grabbing !important; }
 
-/* ---- dock: [exchange][pass] [PLAY] [recall][shuffle] ---- */
+/* ---- dock: [exchange][pass] [PLAY] [recall][shuffle]; in exchange mode [cancel] [EXCHANGE] ---- */
 .dock { grid-area: dock; display: grid; grid-template-columns: 44px 44px minmax(0, 1fr) 44px 44px; gap: 8px; align-items: center; padding: 0 4px; }
-.more { display: none; position: relative; }
-.pop { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 9; width: 200px; padding: 6px; border-radius: 14px; background: var(--felt-deep); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45); }
+.dock.ex { grid-template-columns: 44px minmax(0, 1fr); }
+.more, .dock .side { display: none; }
+.more { position: relative; }
+.pop { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 9; width: 180px; padding: 6px; border-radius: 14px; background: var(--felt-deep); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45); }
 .pop button { width: 100%; height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 10px; border-radius: 10px; font-weight: 650; }
 .pop button:active { background: rgba(243, 236, 218, 0.1); }
-.pop button:disabled { opacity: 0.36; }
 
 /* ---- side score sheet (landscape only) ---- */
 .hist { grid-area: hist; display: none; min-height: 0; overflow: hidden; -webkit-mask-image: linear-gradient(transparent, #000 28%); mask-image: linear-gradient(transparent, #000 28%); }
-.hist ol { list-style: none; margin: 0; padding: 0 44px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; }
+.hist ol { list-style: none; margin: 0; padding: 0 52px 10px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; }
 .hist li { display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; column-gap: 20px; font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .hist li span { display: flex; justify-content: space-between; align-items: center; gap: 6px; min-height: 18px; }
 .hist li span b { letter-spacing: 0.04em; font-weight: 650; color: var(--ink); overflow: hidden; text-overflow: ellipsis; }
 .hist li:last-child span:has(> *) { color: var(--gold-hi); }
+.hist li:last-child b { color: inherit; }
 
-/* ---- arrangement 1b: tall portrait: roomier scoreboard ---- */
+/* ---- portrait: the board is as wide as the screen, so the scoreboard gets all the height that is left and grows with it ---- */
 @media (max-aspect-ratio: 3/5) {
   .game { --hud-h: 104px; }
+}
+@media (max-aspect-ratio: 21/20) {
+  .hud { align-self: stretch; align-content: end; container: hud / size; }
+}
+@container hud (min-height: 76px) {
   .plq .nm { font-size: 14px; }
-  .plq .sc { font-size: 34px; }
+  .plq .sc { font-size: 30px; }
   .plq .lw { display: flex; }
+  .tm { font-size: 21px; }
+  /* Clock, bag and Menu sit on the score's centre line. */
+  .mid { padding-bottom: 28px; }
+  .bag, .hud > .ib { margin-bottom: 17px; }
+}
+@container hud (min-height: 105px) {
+  .plq { gap: 4px; }
+  .plq .nm { font-size: 16px; }
+  .plq .sc { font-size: 48px; letter-spacing: -0.02em; }
+  .plq .lw { font-size: 14px; }
+  .tm { font-size: 26px; }
+  .mid { padding-bottom: 38px; }
+  .bag, .hud > .ib { margin-bottom: 29px; }
+}
+
+/* A narrow phone: three-digit scores must leave the clock some air. */
+@container hud (min-height: 105px) and (max-width: 392px) {
+  .plq .sc { font-size: 42px; }
   .tm { font-size: 22px; }
 }
 
-/* ---- arrangement 2: squat portrait (folded outer screen, browser chrome): rack + Play share a row, extras behind ⋯ ---- */
-@media (min-aspect-ratio: 13/20) and (max-aspect-ratio: 21/20) and (max-height: 760px) and (min-width: 460px) {
-  .game {
-    --t: 44px; --hud-h: 48px; --tray-h: calc(var(--t) + 14px);
-    --bs: min(calc(100vw - var(--sl) - var(--sr) - 2 * var(--padx)),
-      calc(var(--vh) - var(--st) - var(--sb) - 2 * var(--pady) - var(--hud-h) - var(--tray-h) - 2 * var(--gap)));
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-template-rows: minmax(var(--hud-h), 1fr) var(--bs) var(--tray-h);
-    grid-template-areas: 'hud hud' 'board board' 'rack dock';
-    column-gap: 6px;
-  }
-  .rack { gap: 1px; padding: 0 3px; }
-  .dock { grid-template-columns: minmax(0, 1fr) 44px; gap: 6px; align-items: start; padding: 0; }
-  .dock .sec { display: none; }
-  .more { display: block; }
-  .play { height: 44px; padding: 0 6px; flex-direction: column; gap: 0; font-size: 12px; line-height: 1.05; }
-  .play .pts { background: none; padding: 0; font-size: 18px; }
-  .play .ico { width: 18px; height: 18px; }
-  .play.bad, .play:disabled { flex-direction: row; gap: 4px; font-size: 15px; }
-}
-
-/* ---- arrangement 3: landscape: board left, panel right ---- */
+/* ---- landscape: board left, panel right ---- */
 @media (min-aspect-ratio: 21/20) {
   .game {
     --padx: 10px; --pady: 8px; --gap: 8px;
     --avh: calc(var(--vh) - var(--st) - var(--sb) - 2 * var(--pady));
     --panel: clamp(332px, calc(100vw - var(--sl) - var(--sr) - 2 * var(--padx) - var(--avh) - 18px), 420px);
     --bs: min(var(--avh), calc(100vw - var(--sl) - var(--sr) - 2 * var(--padx) - var(--panel) - 18px));
+    --half: calc(var(--panel) / 2 - 57px);
     --t: clamp(44px, calc((var(--panel) - 18px) / 7), 54px);
     grid-template-columns: var(--bs) var(--panel);
     grid-template-rows: auto minmax(0, 1fr) var(--rack-h) var(--dock-h);
@@ -292,15 +361,71 @@ svg { display: block; }
   .plq .sc { font-size: 32px; }
   .plq .lw { display: flex; }
   .tm { font-size: 21px; }
+  .mid { padding-bottom: 29px; }
+  .bag, .hud > .ib { margin-bottom: 18px; }
+}
+/* A tall landscape screen (tablet, desktop, the unfolded phone on its side): the scoreboard at full size here too. */
+@media (min-aspect-ratio: 21/20) and (min-height: 700px) {
+  .game { --t: clamp(44px, calc((var(--panel) - 18px) / 7), 57px); }
+  .plq { gap: 4px; }
+  .plq .nm { font-size: 17px; }
+  .plq .sc { font-size: 48px; letter-spacing: -0.02em; }
+  .plq .lw { font-size: 14px; }
+  .tm { font-size: 28px; }
+  .mid { padding-bottom: 40px; }
+  .bag, .hud > .ib { margin-bottom: 30px; }
+  .hist li { font-size: 16px; }
+  .hist li span { min-height: 26px; }
+}
+
+/* ---- folded: a screen about as wide as it is tall (the folded phone upright under browser chrome, and on its side). Rack and
+   dock share a row, so the board gets every pixel of the rest; the dock is two buttons that follow the state. ---- */
+@media (min-aspect-ratio: 13/20) and (max-aspect-ratio: 21/20) and (max-height: 760px) and (min-width: 460px),
+  (min-aspect-ratio: 21/20) and (max-aspect-ratio: 3/2) and (max-height: 560px) and (min-width: 460px) {
+  .game {
+    --pady: 6px; --gap: 6px;
+    --t: 44px; --hud-h: 48px; --rack-h: 58px; --tray-h: 58px;
+    --bs: min(calc(100vw - var(--sl) - var(--sr) - 2 * var(--padx)),
+      calc(var(--vh) - var(--st) - var(--sb) - 2 * var(--pady) - var(--hud-h) - var(--tray-h) - 2 * var(--gap)));
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: minmax(var(--hud-h), 1fr) var(--bs) var(--tray-h);
+    grid-template-areas: 'hud hud' 'board board' 'rack dock';
+    column-gap: 6px;
+  }
+  /* As wide as seven tiles, however few are left: the buttons beside it never move. */
+  .rack { gap: 1px; padding: 0 3px; min-width: calc(7 * var(--t) + 12px); }
+  .dock, .dock.ex { grid-template-columns: minmax(0, 1fr) 44px; gap: 6px; align-items: start; padding: 0; }
+  .dock .sec { display: none; }
+  .dock .side { display: grid; }
+  .dock.idle > .more { display: block; }
+  .dock.idle > .play { display: none; }
+  .dock .play { width: 100%; height: 44px; padding: 0 6px; gap: 4px; font-size: 15px; }
+  .dock .play .ico { width: 18px; height: 18px; }
+  .dock .more .ico { width: 22px; height: 22px; }
+  /* Label over points. */
+  .dock .play.two { flex-direction: column; gap: 0; font-size: 12px; line-height: 1.05; }
+  .dock .play .pts { background: none; padding: 0; font-size: 18px; }
+}
+@media (min-aspect-ratio: 21/20) and (max-aspect-ratio: 3/2) and (max-height: 560px) and (min-width: 460px) {
+  .game { --padx: 8px; --half: calc((100vw - var(--sl) - var(--sr)) / 2 - var(--padx) - 57px); column-gap: 8px; justify-content: stretch; }
+  .zone { align-self: end; }
+  .hist { display: none; }
+  .hud { align-self: end; padding-top: 0; }
+  .plq .nm { font-size: 12px; }
+  .plq .sc { font-size: 24px; }
+  .plq .lw { display: none; }
+  .tm { font-size: 17px; }
+  .mid { padding-bottom: 7px; }
+  .bag, .hud > .ib { margin-bottom: 0; }
 }
 
 @media (hover: hover) {
-  .ib:not(:disabled):hover { background: rgba(243, 236, 218, 0.14); }
-  .play:not(:disabled):not(.off):hover { filter: brightness(1.06); }
-  .rt:not(.well):hover { transform: translateY(-3px); }
+  .ib:not(:disabled):not([aria-disabled='true']):hover { background: rgba(243, 236, 218, 0.14); }
+  .play:not(:disabled):not([aria-disabled='true']):not(.off):hover { filter: brightness(1.06); }
+  .rt:not(.well):not([data-drop]):hover { transform: translateY(-3px); }
   .rt.sel:hover, .rt.x:hover { transform: translateY(-8px); }
-  .armed .c:not(:has(.tile:not([hidden]))):hover { box-shadow: inset 0 0 0 max(2px, 0.4cqw) var(--gold); }
-  .pop button:not(:disabled):hover { background: rgba(243, 236, 218, 0.1); }
+  .armed .c:not(.full):hover { box-shadow: inset 0 0 0 max(2px, 0.4cqw) var(--gold); }
+  .pop button:hover { background: rgba(243, 236, 218, 0.1); }
 }
 
 /* Reduced motion: every animation and transition jumps to its end in 1 ms (so animationend and transitionend still fire and the

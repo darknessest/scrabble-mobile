@@ -1,7 +1,8 @@
 // Two devices playing over a link: host app ↔ wire (JSON) ↔ client app, both driven through their public actions.
 // Locks the host-authority contract: the host sets the house rules before Ready (a Ready given for older rules does not
-// count), the client never receives the host's tiles, the host scores and rejects moves, and two rounds of scoreless turns
-// end the game with the same result on both screens.
+// count), the client never receives the host's tiles, the host scores and rejects moves, a word the guest plans while waiting
+// survives the host's turn, two rounds of scoreless turns end the game with the same result on both screens, the rematch
+// starts with the other player, and leaving on purpose reaches the friend.
 import { expect, test } from 'vitest';
 import type { AppDeps, Dictionary, Link } from './deps';
 import { errorText } from './errors';
@@ -92,7 +93,7 @@ function device(clock: ReturnType<typeof manualClock>, relay: ReturnType<typeof 
   const deps: AppDeps = {
     version: 'test',
     dict: { status: async () => ({ en: { ready: true, words: dict.size }, ru: { ready: false }, 'ru-strict': { ready: false } }), ensure: async () => dict },
-    storage: { save: async () => {}, load: async () => null, clear: async () => {} },
+    storage: { save: async () => {}, load: async () => ({ solo: null, friend: null, invite: null }), clear: async () => {} },
     net: {
       relay: relay.relay,
       manualHost: () => Promise.reject(new Error('unused')),
@@ -108,7 +109,7 @@ function device(clock: ReturnType<typeof manualClock>, relay: ReturnType<typeof 
     clock: clock.api,
     random: seeded(seed),
     prefs: { getItem: () => null, setItem() {} },
-    env: { online: () => true, onOnlineChange() {}, onHide() {}, copy: async () => {}, showRoom() {} },
+    env: { online: () => true, onOnlineChange() {}, onHide() {}, onShow() {}, launch: null, copy: async () => {}, showRoom() {} },
   };
   return createApp(deps);
 }
@@ -127,7 +128,7 @@ function placeWord(app: App, word: string, x: number, y: number) {
   });
 }
 
-test('host and client play a game over the link: host-set rules, stale Ready ignored, redacted views, host-scored moves, forged moves rejected, scoreless end', async () => {
+test('host and client play a game over the link: host-set rules, stale Ready ignored, redacted views, host-scored moves, forged moves rejected, a kept plan, scoreless end, rematch, goodbye', async () => {
   const clock = manualClock();
   const relay = memoryRelay();
   const host = device(clock, relay, 8);
@@ -209,8 +210,21 @@ test('host and client play a game over the link: host-set rules, stale Ready ign
   expect(toastTexts(client)).toContain(errorText('too_short', `C${down1.letter}${down2.letter}`));
   expect(host.getState().view!.moveNumber).toBe(afterMove.moveNumber);
 
-  // Two rounds of scoreless turns (client, host, client, host) end the game.
-  for (const app of [client, host, client, host]) {
+  // Two rounds of scoreless turns (client, host, client, host) end the game. While the host has the turn the guest plans
+  // two tiles behind COWED: the plan stays through the host's turn and shows on the host's board once it is the guest's.
+  client.actions.pass();
+  await flush();
+  const [plan1, plan2] = client.getState().view!.rack.filter((t) => !t.blank);
+  client.actions.place(plan1.id, 11, 7);
+  client.actions.place(plan2.id, 12, 7);
+  expect(client.getState().local.evaluation).not.toBeNull();
+  host.actions.pass();
+  await flush();
+  expect(client.getState().local.placements.map((p) => p.tileId)).toEqual([plan1.id, plan2.id]);
+  clock.advance(200);
+  await flush();
+  expect(host.getState().remoteDraft?.map((t) => t.letter)).toEqual([plan1.letter, plan2.letter]);
+  for (const app of [client, host]) {
     app.actions.pass();
     await flush();
   }
@@ -221,4 +235,19 @@ test('host and client play a game over the link: host-set rules, stale Ready ign
   expect(ended.finalScores).toEqual({ host: 22 - hostLeft, client: -clientLeft });
   expect(ended.winners).toEqual(['host']);
   expect(host.getState().view!.ended).toEqual(ended);
+  expect(client.getState().local.placements).toEqual([]);
+
+  // The host started that game, so the rematch starts with the guest; the series count goes on.
+  host.actions.rematch();
+  client.actions.rematch();
+  await flush();
+  expect(client.getState().view).toMatchObject({ moveNumber: 0, ended: null, currentPlayer: 'client' });
+  expect(client.getState().session!.wins).toEqual({ host: 1 });
+
+  // The guest leaves on purpose: the host learns it at once and its clock stops.
+  client.actions.leave();
+  await flush();
+  expect(host.getState().gone).toBe(true);
+  expect(toastTexts(host)).toContain('Guest left');
+  expect(host.getState().clock).toMatchObject({ turnEndsAt: null, heldMs: 120_000 });
 });

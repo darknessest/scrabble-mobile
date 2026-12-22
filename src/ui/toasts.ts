@@ -5,12 +5,27 @@ const SHOWN = 3;
 /** Removal fallback for a leaving toast (its exit is 160 ms; animationend never fires while hidden or without animations). */
 const OUT_MS = 250;
 
-export interface ToastsView {
-  el: HTMLElement;
-  update(s: AppState): void;
+/** Free felt above the names (px) that is enough for a toast to float there instead of over the board. */
+const FELT = 48;
+const FELT_TOP = 10;
+
+/** Where the toasts of a running game may go: the board's box, and the top of the names (GameScreen.namesTop). */
+export interface GameArea {
+  board: HTMLElement;
+  namesTop(): number;
 }
 
-/** The newest few toasts, keyed by id so a toast is never re-created (or re-animated). Tap one to dismiss it. */
+export interface ToastsView {
+  el: HTMLElement;
+  /** `game`: the running game with nothing over it; null elsewhere, where toasts float at the top of the screen. */
+  update(s: AppState, game: GameArea | null): void;
+}
+
+/**
+ * The newest few toasts, keyed by id so a toast is never re-created (or re-animated). Tap one to dismiss it. They live in the root
+ * for good and are placed by hand: at the top of the screen, except over a game without free felt above the names. There they
+ * float just inside the board's top edge and let every tap through to it.
+ */
 export function createToasts(onDismiss: (id: number) => void): ToastsView {
   const el = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' });
   const nodes = new Map<number, HTMLElement>();
@@ -36,11 +51,30 @@ export function createToasts(onDismiss: (id: number) => void): ToastsView {
     timer = window.setTimeout(done, OUT_MS);
   }
 
+  /** The area this queue was placed for; undefined while there is nothing to place. */
+  let placed: GameArea | null | undefined;
+  function place(area: GameArea | null): void {
+    placed = area;
+    el.style.top = area ? `calc(var(--st) + ${FELT_TOP}px)` : '';
+    const inset = area ? parseFloat(getComputedStyle(el).top) - FELT_TOP : 0;
+    const box = area && area.namesTop() - inset < FELT ? area.board.getBoundingClientRect() : null;
+    if (box) el.style.top = `${box.top + box.height * 0.03}px`;
+    el.style.left = box ? `${box.left + box.width / 2}px` : '';
+    el.style.maxWidth = box ? `${box.width * 0.92}px` : '';
+    el.classList.toggle('over', !!box);
+  }
+  addEventListener('resize', () => {
+    if (placed !== undefined) place(placed);
+  });
+
   return {
     el,
-    update(s) {
+    update(s, game) {
       const shown = s.ui.toasts.slice(-SHOWN);
       const keep = new Set(shown.map((t) => t.id));
+      // Measured once per queue: a toast does not move while it is being read, unless the screen under it changes.
+      if (!shown.length) placed = undefined;
+      else if (placed !== game) place(game);
       for (const [id, node] of nodes) {
         if (!keep.has(id)) {
           nodes.delete(id);

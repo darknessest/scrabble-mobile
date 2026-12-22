@@ -2,7 +2,7 @@
 
 import type { GameState, RuVariant, WordList } from '../core/types';
 import type { WireMessage } from '../net/protocol';
-import type { Snapshot } from '../storage/persist';
+import type { SavedSlot, SavedSlots, Snapshot } from '../storage/persist';
 import type { DictKey, LinkStatus } from './types';
 
 /** The part of net/peer's PeerLink the app uses. */
@@ -26,9 +26,10 @@ export interface AppDeps {
     ensure(key: DictKey, onProgress: (progress: number) => void): Promise<Dictionary>;
   };
   storage: {
+    /** Files the snapshot under its own slot (see slotOf); the other slots stay as they are. */
     save(snapshot: Snapshot): Promise<void>;
-    load(): Promise<Snapshot | null>;
-    clear(): Promise<void>;
+    load(): Promise<SavedSlots>;
+    clear(slot: SavedSlot): Promise<void>;
   };
   /** `log` receives the link's diagnostic lines. */
   net: {
@@ -60,6 +61,10 @@ export interface AppDeps {
     onOnlineChange(fn: (online: boolean) => void): void;
     /** pagehide, or visibilitychange to hidden. */
     onHide(fn: () => void): void;
+    /** The page is in view again. */
+    onShow(fn: () => void): void;
+    /** The home-screen shortcut this page was opened from. */
+    launch: 'solo' | 'host' | null;
     copy(text: string): Promise<void>;
     /** Mirrors the client's relay room into the address bar, so a reload re-joins it; null clears it. */
     showRoom(room: string | null): void;

@@ -1,5 +1,23 @@
 # Opus — "Felt table" rationale (mockup: opus.html, views via #game #home #menu #pair #over #blank, extras #bad #swap #wait #ready #lost #join #blank-ru)
 
+This is the rationale of the first design, kept as it was written. The game has moved on since; [ux-polish.md](ux-polish.md)
+describes what is built, including the sizes every layout is checked at. Where the two differ:
+
+- **Device classes.** The real iPhone Duo is not 626×890 open: it is 669×951 (or 867×669 on its side, beside the system's status
+  strip). Folded, the installed app gets 382×678 of its 466×678 screen, so it plays in the tall phone arrangement (board 374). The
+  squat arrangement serves 466×678 and, new, the near-square 594×466 of the folded phone on its side (board 336, was 224 with the
+  side panel).
+- **Squat dock.** Two buttons that follow the state (Play, or ⋯ with Exchange and Pass while nothing is placed; Cancel, Recall or
+  Shuffle), instead of Play plus a ⋯ that hid all four tools.
+- **Scoreboard.** In portrait it grows with the height that is left (scores up to 48 px, each player's last word). Names turn gold
+  only in two-player games.
+- **Pending tiles** have a gold ring until they form a checked word; red appears only on a word that is wrong, 700 ms later. The
+  "+24" chip sits above or beside the word's end, not on its last tile.
+- **Toasts** float in the free felt above the names and cover the board's top edge only where there is none.
+- **Reconnecting** is no overlay any more: the big button and the friend's plaque say it, and the board stays usable.
+- **Home** has up to two resume strips, the three tiles stand on a wooden ledge, and the options are a line of chips. The
+  offline pairing steps are two phones and an arrow instead of numbered circles.
+
 **Idea.** The screen is the table: green felt, a board, a wooden rack, a scoreboard, and nothing else. No cards, no headings, no visible tech. One flat grid (`#s-game`) with every piece as a direct child is rearranged by media queries only. The board size is one CSS variable: `--bs = min(free width, 100dvh − safe-area insets − fixed chrome heights)`, and the board row is exactly `--bs` tall, so the screen cannot scroll. JS only fills in mock data and switches the hash views.
 
 **Layout per device class** (board px at no insets → with typical PWA insets)

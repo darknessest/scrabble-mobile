@@ -1,2 +1,21 @@
 /* Players who asked their system for more contrast, and Windows forced colours. Loaded last: everything here belongs inside
    @media (prefers-contrast: more) or @media (forced-colors: active), so nothing changes for anybody else. */
+
+@media (prefers-contrast: more) {
+  :root { --ink-2: #dbe8df; --line: #8a7748; --tile-edge: #7d5a26; --last-ring: #8f5d07; --scrim: rgba(8, 22, 16, 0.85); }
+  .scrim.heavy { background: rgba(8, 22, 16, 0.93); }
+  /* An edge for every control that is only a slightly lighter patch of felt or paper. */
+  .ib, .dock .play, .rc, .swi:not(.native) { outline: 1.5px solid currentColor; outline-offset: -1.5px; }
+  .swi:not(.native) { outline-color: var(--paper-ink); }
+  .ib:focus-visible, .dock .play:focus-visible, .swi:focus-visible, .rc:has(select:focus-visible) { outline: 3px solid var(--gold); outline-offset: 2px; }
+}
+
+@media (forced-colors: active) {
+  /* The board and the tiles are pictures: their colours are the game. So is what shows its state by a background alone. */
+  .board, .rack, .tile, .rt, .fly, .badge, .gain, .lt, .dot, .progress, .dbar, .swi:not(.native), .lang [aria-checked='true'], .seg [aria-selected='true'] { forced-color-adjust: none; }
+  .play, .ib, .rc, .mode, .ghostbtn, .mini, .pill, .bigbtn, .scanbig, .lang button { border: 1px solid ButtonBorder; }
+  .rt.sel, .rt.x, .c.cur, [data-drop] { outline: 3px solid Highlight; outline-offset: 1px; }
+  .ico { color: inherit !important; }
+  /* Its gradient is gone here: nothing else would keep the board from showing through the words. */
+  .scrim.heavy { background: Canvas; opacity: 0.94; }
+}

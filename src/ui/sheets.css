@@ -2,25 +2,38 @@
    the Menu's switches, toasts, pairing, screen entrances. Loaded after chrome.css. Transform/opacity only, on the individual
    translate / scale properties so the existing transforms keep working. */
 
-/* ---- sheets: exit, and the grabber / header row as a drag handle ---- */
+/* ---- sheets: they slide the whole way, in and out; one that is turned round on the way goes on from where it is (--from) ---- */
+.sheet.in { animation: up 320ms var(--slide); --slide: cubic-bezier(0.32, 0.72, 0, 1); }
+@keyframes up { from { translate: 0 var(--from, 100%); } }
+@keyframes side { from { translate: var(--from, 100%) 0; } }
+@keyframes dim { from { opacity: var(--from, 0); } }
 .ov.out { pointer-events: none; }
-.ov.out .sheet { animation: sheetDown 180ms var(--ease-in, cubic-bezier(0.4, 0, 1, 1)) forwards; }
-.ov.out .scrim { animation: scrimOut 150ms var(--ease-in, cubic-bezier(0.4, 0, 1, 1)) forwards; }
+.ov.out .sheet { animation: sheetDown 220ms var(--ease-in) forwards; }
+.ov.out .scrim { animation: scrimOut 200ms var(--ease-in) forwards; }
 @keyframes sheetDown { to { translate: 0 100%; } }
 @keyframes sheetSide { to { translate: 100% 0; } }
 @keyframes scrimOut { to { opacity: 0; } }
 @media (min-aspect-ratio: 21/20) {
+  .sheet.in { animation-name: side; }
   .ov.out .sheet { animation-name: sheetSide; }
 }
-.sheet > .grab, .sheet > .srow { touch-action: none; -webkit-user-select: none; user-select: none; }
-.sheet > .grab { position: relative; }
-.sheet > .grab::before { content: ''; position: absolute; inset: -12px -40px; }
+@media (prefers-reduced-motion: reduce) {
+  .sheet.in { animation: fade 120ms ease-out !important; }
+  .scrim { animation: dim 120ms ease-out !important; }
+  .ov.out .sheet, .ov.out .scrim { animation: scrimOut 120ms ease-out forwards !important; }
+}
+/* Only what is worth copying can be selected. */
+.logs, .kv dd { -webkit-user-select: text; user-select: text; }
+.kv dd button { -webkit-user-select: none; user-select: none; }
+.shead { touch-action: none; }
+.grab { position: relative; }
+.grab::before { content: ''; position: absolute; inset: -12px -40px; }
 
 /* unseen tiles: the blank picker's grid, each tile with what is left of it */
 .unseen { list-style: none; margin: 0; display: grid; grid-template-columns: repeat(7, minmax(44px, 1fr)); gap: 6px; padding: 4px 0 6px; }
 .unseen .lt { position: relative; }
 .unseen .lt i {
-  position: absolute; right: 4px; bottom: 4px; font-style: normal; font-size: 11px; font-weight: 700; line-height: 1;
+  position: absolute; right: 4px; bottom: 4px; font-style: normal; font-size: calc(11px * var(--fs, 1)); font-weight: 700; line-height: 1;
   color: var(--paper-2); font-variant-numeric: tabular-nums;
 }
 .unseen .lt.bl > span[aria-hidden] { color: var(--blank-ink); }
@@ -36,6 +49,7 @@
 .swi:not(.native) {
   -webkit-appearance: none; appearance: none; width: 52px; height: 32px; border-radius: 99px;
   background: radial-gradient(circle closest-side, #fff calc(100% - 1px), transparent) 3px 3px / 26px 26px no-repeat, rgba(42, 29, 16, 0.2);
+  box-shadow: inset 0 0 0 1px rgba(42, 29, 16, 0.45);
   transition: background-position 0.2s var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 0.2s;
 }
 .swi:not(.native):checked { background-position: 23px 3px; background-color: var(--gold); }
@@ -43,16 +57,17 @@
 /* A switch the system holds off (Score flight under reduced motion): locked, with the reason in a muted line under its label. */
 .swl.off, .swi:disabled { cursor: default; }
 .swi:not(.native):disabled { opacity: 0.45; }
-.swn { display: block; margin-top: 1px; font-size: 13px; font-weight: 500; line-height: 1.25; color: var(--paper-2); }
+.swn { display: block; margin-top: 1px; font-size: calc(13px * var(--fs, 1)); font-weight: 500; line-height: 1.25; color: var(--paper-2); }
 
-/* ---- toasts: float over the top of the board, never shift layout ---- */
-.toasts { position: absolute; z-index: 6; top: 3%; left: 50%; transform: translateX(-50%); width: max-content; max-width: 92%; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
-.toasts.top { position: fixed; z-index: 40; top: calc(var(--st) + 12px); max-width: min(92vw, 460px); }
+/* ---- toasts: float at the top of the screen, never shift layout; toasts.ts places them in a game ---- */
+.toasts { position: fixed; z-index: 40; top: calc(var(--st) + 12px); left: 50%; transform: translateX(-50%); width: max-content; max-width: min(92vw, 460px); display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
 .toast {
   pointer-events: auto; display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 8px 14px; border-radius: 18px;
-  background: rgba(16, 41, 31, 0.94); color: var(--ink); font-size: 14px; font-weight: 650; text-align: left;
+  background: rgba(16, 41, 31, 0.94); color: var(--ink); font-size: calc(14px * var(--fs, 1)); font-weight: 650; text-align: left;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); animation: toastIn 0.3s ease-out;
 }
+/* Over the board's top rows, for want of free felt: taps reach the squares. */
+.toasts.over .toast { pointer-events: none; }
 .toast .ico { width: 18px; height: 18px; }
 .toast.bad .ico { color: var(--bad-soft); }
 .toast.good .ico { color: #6fd69a; }
@@ -63,11 +78,53 @@
 /* ---- pairing ---- */
 .qr img.in { animation: qrIn 240ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)); }
 @keyframes qrIn { from { opacity: 0; } }
-.code .tiles > .deal { animation: codeDeal 220ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)) backwards; animation-delay: calc(var(--i, 0) * 40ms); }
+.code .tiles > .deal, .cf .deal { animation: codeDeal 220ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)) backwards; animation-delay: calc(var(--i, 0) * 40ms); }
 @keyframes codeDeal { from { opacity: 0; translate: 0 8px; } }
+.code .copied .dash .ico { animation: okpop 200ms var(--ease-out) both; }
+/* The arrow between the phones slides toward the next scanner. */
+.phones .way .ico { animation: wayGo 900ms ease-in-out infinite; }
+@keyframes wayGo { from { translate: 0 0; opacity: 0.5; } 60% { opacity: 1; } to { translate: 10px 0; opacity: 0; } }
+/* Without internet the Same Wi-Fi tab asks once: a gold ring leaves it. */
+.seg .ask { position: relative; }
+.seg .ask::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--gold); border-radius: inherit; pointer-events: none; animation: tabAsk 900ms ease-out both; }
+@keyframes tabAsk { from { opacity: 0; scale: 1; } 30% { opacity: 1; } to { opacity: 0; scale: 1.12 1.3; } }
+@media (prefers-reduced-motion: reduce) {
+  /* The arrow stands still; the tab's ring is simply there for a moment. */
+  .phones .way .ico, .seg .ask::after { animation: none !important; }
+}
 
-/* ---- screen entrances: flow screens fade and rise; the game only fades (its fixed drag layer needs an untransformed ancestor) ---- */
-.flow { animation: flowIn 240ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)); }
+/* ---- screens and stages leave as well as they arrive (index.ts, dom.ts leaving()) ---- */
+/* Forward: the old screen goes up and out, the new one rises after it. Going back mirrors that. The game only ever fades: its fixed
+   layers (the dragged tile, the flying chip) must not get a transformed ancestor. */
+.screen { animation: flowIn 240ms var(--ease-out); }
+.screen.return { animation-name: flowBack; }
+.screen.game { animation-name: gameIn; }
+.screen.next { animation-delay: 60ms; animation-fill-mode: backwards; }
 @keyframes flowIn { from { opacity: 0; translate: 0 8px; } }
-.game { animation: gameIn 240ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)); }
+@keyframes flowBack { from { opacity: 0; translate: 0 -8px; } }
 @keyframes gameIn { from { opacity: 0; } }
+.screen.out { pointer-events: none; animation: flowOut 140ms var(--ease-out) forwards; }
+.screen.out.return { animation-name: flowOutBack; }
+.screen.game.out { animation-name: gameOut; }
+@keyframes flowOut { to { opacity: 0; translate: 0 -6px; } }
+@keyframes flowOutBack { to { opacity: 0; translate: 0 6px; } }
+@keyframes gameOut { to { opacity: 0; } }
+/* Stages: the words go first, a little toward the eye, then the light comes back to the table. */
+.stage, .stg .back { animation: fade 250ms ease-out; }
+/* The lobby comes with the game screen: the dark first, the board only once it is full, so it never shows bright; the words after
+   the screen that leaves. */
+.screen.game.gated { animation-delay: 200ms; animation-fill-mode: backwards; }
+.ready .stage, .ready .back { animation-delay: 100ms; animation-fill-mode: backwards; }
+.stg.out .stage, .stg.out .back { animation: stageOut 140ms ease-out forwards; }
+.stg.out .scrim { animation: scrimOut 260ms ease-out forwards; }
+@keyframes stageOut { to { opacity: 0; scale: 1.04; } }
+@media (prefers-reduced-motion: reduce) {
+  .stage { animation: fade 120ms ease-out !important; }
+  .stg.out .stage, .stg.out .back, .stg.out .scrim { animation: scrimOut 120ms ease-out forwards !important; }
+}
+/* See retint() in dom.ts. */
+.retint { position: fixed; inset: 0; z-index: 99; background: rgba(30, 77, 59, 0.02); pointer-events: none; }
+.retint.top { bottom: auto; height: 20px; }
+.retint.bottom { top: auto; height: 20px; }
+.retint.left { right: auto; width: 20px; }
+.retint.right { left: auto; width: 20px; }

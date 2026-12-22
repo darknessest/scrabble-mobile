@@ -85,6 +85,39 @@ async function run<T>(store: StoreName, mode: IDBTransactionMode, op: (s: IDBObj
   });
 }
 
+/**
+ * Runs `op` in one readwrite transaction: everything it writes lands, or nothing does (an interruption, a full disk, a throw).
+ * `op` may await only the `request` promises of its own store, or the transaction ends under it.
+ */
+export async function idbAtomic<T>(store: StoreName, op: (s: IDBObjectStore) => Promise<T>): Promise<T> {
+  const db = await openDb();
+  return new Promise<T>((resolve, reject) => {
+    const tx = db.transaction(store, 'readwrite');
+    let result: T;
+    let failure: unknown = null;
+    tx.oncomplete = () => resolve(result);
+    tx.onabort = () => reject(failure ?? tx.error);
+    op(tx.objectStore(store)).then(
+      (value) => (result = value),
+      (e) => {
+        failure = e;
+        try {
+          tx.abort();
+        } catch {
+          // already aborted by the failed request
+        }
+      },
+    );
+  });
+}
+
+export function request<T>(req: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
 export function idbGet<T>(store: StoreName, key: string): Promise<T | undefined> {
   return run<T | undefined>(store, 'readonly', (s) => s.get(key));
 }

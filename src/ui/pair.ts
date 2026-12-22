@@ -1,56 +1,127 @@
 import type { AppState } from '../app/types';
 import { qrDataUrl } from '../net/qr';
 import { attr, h, icon, list, setIcon, show, text } from './dom';
+import { nameOf } from './format';
 import type { ScreenView } from './home';
+import type { IconName } from './icons';
 import type { UiApp } from './index';
 import { once } from './motion';
 import type { Scanner } from './scanner';
 
-/** How long the copy icon shows a check after a successful copy. */
+/** How long the copy icon and the code's dash show a check after a successful copy. */
 const COPIED_MS = 1200;
+/** A guest alone in the room: presence has had time to arrive, then time to doubt the code. */
+const EMPTY_MS = 700;
+const CHANGE_MS = 6000;
+/** A relay out of reach for this long counts as no internet (a blip reconnects within a second or two). */
+const DOWN_MS = 5000;
+
+type Action = 'retry' | 'change' | 'scan' | 'host';
+/** The status line under the code, and the one step it offers. */
+interface Status {
+  line: string;
+  dot?: 'warn pulse' | 'bad' | 'ok';
+  action?: Action;
+  /** The action keeps its place but does not show yet. */
+  later?: boolean;
+  /** The other device has been found: the QR has done its work. */
+  found?: boolean;
+  offline?: boolean;
+}
+
+const ACTIONS: Record<Action, { icon: IconName; label: string }> = {
+  retry: { icon: 'again', label: 'Retry' },
+  change: { icon: 'pencil', label: 'Change code' },
+  scan: { icon: 'scan', label: 'Scan' },
+  host: { icon: 'host', label: 'Host' }
+};
 
 /**
  * Host: relay = QR of the join link + room code; manual (same Wi-Fi / offline) = offer QR, then scan or paste the reply.
- * Client: room code while connecting, or (manual) the reply QR for the host to scan.
+ * Client: room code while connecting, or (manual) the reply QR for the host to scan. `changeCode`: leave, and correct the code.
  */
-export function createPair(app: UiApp, scanner: Scanner): ScreenView {
+export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: string) => void): ScreenView {
   const a = app.actions;
+  const canShare = typeof navigator.share === 'function';
 
   const img = h('img', { alt: '' });
   const spin = h('div', { class: 'spin' });
-  const qr = h('div', { class: 'qr', role: 'img' }, img, spin);
+  const found = h('span', { class: 'okmark', 'aria-hidden': 'true' }, icon('check'));
+  const qr = h('div', { class: 'qr', role: 'img' }, img, spin, found);
 
-  const step1 = h('span', { class: 'n' }, '1');
-  const step2 = h('span', { class: 'n' }, '2');
-  const steps = h('span', { class: 'steps' }, step1, h('span', { class: 'bar' }), step2);
-  const codeTiles = h('span', { class: 'tiles' });
+  // Same Wi-Fi: my phone (gold) and theirs, with an arrow the way the next code goes.
+  const phones = h('span', { class: 'phones', 'aria-hidden': 'true' }, icon('phone', 'ico mine'), h('span', { class: 'way' }, icon('arrow')), icon('phone'));
+  // The room code: the host's copies the link, a guest's only shows it.
+  const codeBtn = h('button', { class: 'tiles', onclick: () => copy() });
+  const codeShow = h('span', { class: 'tiles', role: 'img' });
+  const sendBtn = h('button', { class: 'pill', 'aria-label': 'Send invite', onclick: () => void share() }, icon('share'), 'Send');
   const copyIco = icon('copy');
-  const copyBtn = h('button', { class: 'ib flat', 'aria-label': 'Copy invite link', onclick: () => copy() }, copyIco);
-  const shareBtn = h('button', { class: 'ib flat', 'aria-label': 'Share invite', onclick: () => void share() }, icon('share'));
-  const code = h('div', { class: 'code' }, steps, codeTiles, copyBtn, shareBtn);
+  const copyBtn = h('button', { class: 'ib flat', onclick: () => copy() }, copyIco);
+  const code = h('div', { class: 'code' }, phones, codeBtn, codeShow, sendBtn, copyBtn);
 
-  const waitText = h('span');
-  const waitDot = h('span', { class: 'dot warn pulse' });
-  const waiting = h('div', { class: 'waiting' }, waitDot, waitText);
+  const line = h('span');
+  const dot = h('span', { class: 'dot' });
+  const status = h('div', { class: 'waiting', role: 'status' }, dot, line);
+  const actIcon = icon('again');
+  const actLabel = h('span');
+  let action: Action | null = null;
+  const act = h('button', { onclick: () => run() }, actIcon, actLabel);
+  function run(): void {
+    if (action === 'retry') a.reconnect();
+    else if (action === 'host') a.host();
+    else if (action === 'scan') scan();
+    else if (action === 'change') changeCode(app.getState().pair.room ?? '');
+  }
 
-  // Manual codes: the host takes the client's reply; a client that lost its link takes the host's new offer.
-  const useCode = (code: string) => (app.getState().role === 'host' ? a.acceptAnswer(code) : a.join(code));
-  const scanLabel = h('span', {}, 'Scan reply');
-  const scanReply = h('button', { class: 'bigbtn', onclick: () => scanner.open(useCode) }, icon('scan'), scanLabel);
-  const replyInput = h('input', {
-    'aria-label': 'Reply code',
-    placeholder: 'Paste reply',
-    autocomplete: 'off',
-    spellcheck: 'false',
-    enterkeyhint: 'go'
-  });
+  // Manual codes: the host takes the client's reply; a client that lost its link (or has no internet) takes the host's offer.
+  const wants = (text: string) => {
+    const kind = a.accepts(text);
+    return app.getState().role === 'host' ? kind === 'answer' : kind === 'offer' || (kind === 'room' && app.getState().pair.method === 'relay');
+  };
+  const useCode = (text: string) => (app.getState().role === 'host' ? a.acceptAnswer(text) : a.join(text));
+  /** A camera failure shows under the paste field, which opens for it. */
+  let problem = '';
+  let pasting = false;
+  function scan(): void {
+    problem = '';
+    scanner.open(wants, useCode, (reason) => {
+      problem = reason;
+      openReply();
+    });
+  }
+  const scanLabel = h('span');
+  const scanBtn = h('button', { class: 'bigbtn', onclick: scan }, icon('scan'), scanLabel);
+  const pasteBtn = h('button', { class: 'ib', 'aria-label': 'Paste a code', onclick: () => (pasting ? closeReply() : openReply()) }, icon('paste'));
+  const take = h('div', { class: 'take' }, scanBtn, pasteBtn);
+  const replyInput = h('input', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'go' });
   const reply = h('form', { class: 'codein small' }, replyInput, h('button', { class: 'ib', type: 'submit', 'aria-label': 'Connect' }, icon('arrow')));
+  function submitReply(): void {
+    const value = replyInput.value.trim();
+    if (!value) return;
+    replyInput.value = '';
+    problem = '';
+    useCode(value);
+    refresh();
+  }
   reply.addEventListener('submit', (e) => {
     e.preventDefault();
-    const code = replyInput.value.trim();
-    replyInput.value = '';
-    if (code) useCode(code);
+    submitReply();
   });
+  // These codes only ever arrive pasted: a good one needs no second tap.
+  replyInput.addEventListener('input', () => {
+    if (wants(replyInput.value)) submitReply();
+  });
+  replyInput.addEventListener('blur', () => window.scrollTo(0, 0));
+  function openReply(): void {
+    pasting = true;
+    refresh();
+    replyInput.focus({ preventScroll: true });
+  }
+  function closeReply(): void {
+    pasting = false;
+    problem = '';
+    refresh();
+  }
 
   const tabCode = h('button', { role: 'tab', onclick: () => a.setPairMethod('relay') }, icon('globe'), 'Code');
   const tabLan = h(
@@ -67,7 +138,7 @@ export function createPair(app: UiApp, scanner: Scanner): ScreenView {
     'main',
     { class: 'screen flow pair', 'aria-label': 'Pair' },
     h('button', { class: 'ib flat back', 'aria-label': 'Back', onclick: () => a.leave() }, icon('back')),
-    h('div', { class: 'col qrcol' }, qr, code, waiting, scanReply, reply, tabs, error)
+    h('div', { class: 'col qrcol' }, qr, h('div', { class: 'side' }, code, status, act, take, reply, error, tabs))
   );
 
   // The spinner holds the square until the image has decoded; then the QR fades in over it instead of popping.
@@ -104,7 +175,7 @@ export function createPair(app: UiApp, scanner: Scanner): ScreenView {
     if (p.method === 'relay') return p.joinUrl ?? p.room ?? '';
     return (role === 'host' ? p.offerCode : p.answerCode) ?? '';
   }
-  // a.copy() reports through a toast: a good toast newer than the click turns the copy icon into a check.
+  // a.copy() reports through a toast: a good toast newer than the tap turns the copy icon and the code's dash into a check.
   let copyWatch: { after: number; until: number } | null = null;
   let copyTimer = 0;
   function copy(): void {
@@ -119,82 +190,180 @@ export function createPair(app: UiApp, scanner: Scanner): ScreenView {
   function copied(ok: boolean): void {
     clearTimeout(copyTimer);
     setIcon(copyIco, ok ? 'check' : 'copy');
-    if (ok) copyTimer = window.setTimeout(() => setIcon(copyIco, 'copy'), COPIED_MS);
+    codeBtn.classList.toggle('copied', ok);
+    if (ok) copyTimer = window.setTimeout(() => copied(false), COPIED_MS);
   }
   async function share(): Promise<void> {
-    const url = app.getState().pair.joinUrl;
-    if (!url || !navigator.share) return copy();
+    const { pair: p, prefs } = app.getState();
+    if (!p.joinUrl) return;
+    const name = prefs.name.trim();
     try {
-      await navigator.share({ url });
-    } catch {
-      // The user closed the share sheet.
+      await navigator.share({ title: 'Word game', text: `Word game${name ? ` with ${name}` : ''} · ${p.room}`, url: p.joinUrl });
+    } catch (e) {
+      // Closing the share sheet is not a failure; anything else still leaves the link to paste.
+      if (!(e instanceof DOMException && e.name === 'AbortError')) copy();
     }
+  }
+
+  // ---- what is happening ----
+  // Some lines appear only once a state has lasted: `phase` is that state, `since` when it began, and a timer redraws at the next
+  // of its marks.
+  const MARKS: Record<string, number[]> = { empty: [EMPTY_MS, CHANGE_MS], down: [DOWN_MS] };
+  let phase = '';
+  let since = 0;
+  let phaseTimer = 0;
+  function lasted(s: AppState): number {
+    const { status: st, detail } = s.link;
+    const next =
+      s.pair.method !== 'relay' ? '' : detail?.startsWith('Relay unreachable') ? 'down' : s.role === 'client' && st === 'waiting' ? 'empty' : '';
+    if (next !== phase) {
+      phase = next;
+      since = performance.now();
+    }
+    const ms = performance.now() - since;
+    clearTimeout(phaseTimer);
+    const mark = MARKS[phase]?.find((m) => m > ms);
+    if (mark !== undefined) phaseTimer = window.setTimeout(refresh, mark - ms + 20);
+    return ms;
+  }
+
+  function relayStatus(s: AppState, ms: number): Status {
+    const { status: st, detail } = s.link;
+    const isHost = s.role === 'host';
+    const down = st === 'failed' || st === 'closed';
+    if (down && detail === 'Game is full') return { line: detail, dot: 'bad', action: 'host' };
+    if (!s.diag.online || (phase === 'down' && ms >= DOWN_MS)) return { line: 'No internet', dot: 'bad', offline: true, action: isHost ? undefined : 'scan' };
+    if (down) return { line: detail ?? 'Not connected', dot: 'bad', action: 'retry' };
+    // No link at all: this build has no relay to join a room through.
+    if (st === 'idle' && s.pair.error) return { line: s.pair.error, dot: 'bad', action: 'change' };
+    if (isHost) {
+      const linking = detail === 'Linking' || detail === 'Restoring link';
+      return linking ? { line: 'Friend found…', dot: 'ok', found: true } : { line: 'Waiting…', dot: 'warn pulse' };
+    }
+    const empty = phase === 'empty' && ms >= EMPTY_MS;
+    return { line: empty ? 'No game here yet' : 'Connecting…', dot: 'warn pulse', action: 'change', later: !empty || ms < CHANGE_MS };
+  }
+
+  function manualStatus(s: AppState): Status {
+    const { status: st, detail } = s.link;
+    const p = s.pair;
+    if (s.role === 'client' && !p.offerCode) {
+      const host = nameOf(s, s.opponent);
+      return { line: host === '?' ? "Code on the host's phone" : `New code on ${host}'s phone` };
+    }
+    if (st === 'failed' || st === 'closed') return { line: detail ?? 'Not connected', dot: 'bad', action: 'retry' };
+    if (s.role === 'client') return { line: 'Let the host scan this' };
+    if (!p.offerCode && p.error) return { line: p.error, dot: 'bad', action: 'retry' };
+    if (st === 'connecting') return { line: 'Connecting…', dot: 'ok', found: true };
+    return { line: 'Let your friend scan this' };
+  }
+
+  function refresh(): void {
+    if (!el.hidden && !el.classList.contains('out')) update(app.getState());
   }
 
   let dealt = '';
+  let shownKey = '';
+  let wasOffline = false;
 
-  return {
-    el,
-    update(s: AppState) {
-      const p = s.pair;
-      const host = s.role === 'host';
-      const manual = p.method === 'manual';
-      const needOffer = !host && manual && !p.offerCode;
-      const takesCode = (host && manual) || needOffer;
-      const qrValue = host ? (manual ? p.offerCode : p.joinUrl) : manual ? p.answerCode : null;
-      setQr(qrValue);
-      show(qr, host || (manual && !needOffer));
-      attr(qr, 'aria-label', host ? (manual ? 'Pairing code: let the other phone scan it' : 'Invite QR code') : 'Reply code: let the host scan it');
+  function update(s: AppState): void {
+    const p = s.pair;
+    const isHost = s.role === 'host';
+    const manual = p.method === 'manual';
+    const st = lasted(s);
+    const now = manual ? manualStatus(s) : relayStatus(s, st);
 
-      el.classList.toggle('lan', manual);
-      show(steps, manual);
-      step1.classList.toggle('on', host || needOffer);
-      step2.classList.toggle('on', !host && !needOffer);
-
-      show(code, manual || !!p.room);
-      show(codeTiles, !manual);
-      show(copyBtn, !!invite());
-      if (copyWatch) {
-        const after = copyWatch.after;
-        const fresh = s.ui.toasts.find((t) => t.id > after && t.tone !== 'info');
-        if (fresh) copied(fresh.tone === 'good');
-        if (fresh || Date.now() > copyWatch.until) copyWatch = null;
-      }
-      attr(copyBtn, 'aria-label', manual ? 'Copy code' : 'Copy invite link');
-      list(codeTiles, p.room ?? '', () =>
-        [...(p.room ?? '')].map((ch) => (ch === '-' ? h('span', { class: 'dash' }) : h('span', { class: 'lt' }, ch)))
-      );
-      // A new room code is dealt in once, tile by tile.
-      if (p.room && p.room !== dealt) {
-        dealt = p.room;
-        [...codeTiles.children].forEach((n, i) => {
-          if (!(n instanceof HTMLElement)) return;
-          n.style.setProperty('--i', String(i));
-          once(n, 'deal', 400 + i * 40, 'codeDeal');
-        });
-      }
-      attr(codeTiles, 'aria-label', p.room ? `Room code ${p.room}` : null);
-      show(shareBtn, host && !manual && !!p.joinUrl && 'share' in navigator);
-
-      const status = s.link.status;
-      const linking = status === 'connecting' || status === 'reconnecting';
-      const failed = status === 'failed' || status === 'closed';
-      show(waiting, !takesCode);
-      text(waitText, failed ? 'Not connected' : linking ? 'Connecting…' : 'Waiting…');
-      waitDot.className = `dot ${failed ? 'bad' : 'warn pulse'}`;
-
-      show(scanReply, takesCode);
-      show(reply, takesCode);
-      text(scanLabel, host ? 'Scan reply' : 'Scan code');
-      attr(replyInput, 'aria-label', host ? 'Reply code' : "Host's code");
-      attr(replyInput, 'placeholder', host ? 'Paste reply' : 'Paste code');
-      show(tabs, host);
-      attr(tabCode, 'aria-selected', String(!manual));
-      attr(tabLan, 'aria-selected', String(manual));
-      tabCode.disabled = !p.relayAvailable;
-
-      text(error, p.error ?? '');
-      show(error, !!p.error);
+    // Another role, method, room or offer: what was typed or went wrong before belongs to the last one.
+    const key = `${s.role}:${p.method}:${p.room}:${isHost ? p.offerCode : ''}`;
+    if (key !== shownKey) {
+      shownKey = key;
+      pasting = false;
+      problem = '';
+      replyInput.value = '';
+      wasOffline = false;
     }
-  };
+
+    // ---- the code to show ----
+    const needOffer = !isHost && manual && !p.offerCode;
+    setQr(isHost ? (manual ? p.offerCode : p.joinUrl) : manual ? p.answerCode : null);
+    show(qr, isHost || (manual && !needOffer));
+    attr(qr, 'aria-label', isHost ? (manual ? 'Pairing code: let the other phone scan it' : 'Invite QR code') : 'Reply code: let the host scan it');
+    el.classList.toggle('lan', manual);
+    el.classList.toggle('dimmed', !!now.offline);
+    qr.classList.toggle('found', !!now.found);
+    if (now.found && found.hidden) once(found, 'pop', 400, 'okpop');
+    show(found, !!now.found);
+
+    show(code, manual || !!p.room);
+    show(phones, manual);
+    phones.classList.toggle('mirror', needOffer);
+    const holder = isHost ? codeBtn : codeShow;
+    show(codeBtn, !manual && isHost);
+    show(codeShow, !manual && !isHost);
+    list(holder, p.room ?? '', () =>
+      [...(p.room ?? '')].map((ch) => (ch === '-' ? h('span', { class: 'dash' }, icon('check')) : h('span', { class: 'lt' }, ch)))
+    );
+    // A new room code is dealt in once, tile by tile.
+    if (p.room && p.room !== dealt) {
+      [...holder.children].forEach((n, i) => {
+        if (!(n instanceof HTMLElement)) return;
+        n.style.setProperty('--i', String(i));
+        once(n, 'deal', 400 + i * 40, 'codeDeal');
+      });
+    }
+    dealt = p.room ?? '';
+    attr(codeBtn, 'aria-label', p.room ? `Room code ${p.room}. Copy link` : null);
+    attr(codeShow, 'aria-label', p.room ? `Room code ${p.room}` : null);
+
+    // The invite is the host's to give; a guest on the same Wi-Fi may still copy its reply across.
+    const gives = isHost || (manual && !needOffer);
+    show(sendBtn, gives && !manual && canShare);
+    show(copyBtn, gives && (manual || !canShare));
+    copyBtn.classList.toggle('later', !invite());
+    attr(copyBtn, 'aria-label', manual ? 'Copy code' : 'Copy invite link');
+    if (copyWatch) {
+      const after = copyWatch.after;
+      const fresh = s.ui.toasts.find((t) => t.id > after && t.tone !== 'info');
+      if (fresh) copied(fresh.tone === 'good');
+      if (fresh || Date.now() > copyWatch.until) copyWatch = null;
+    }
+
+    // ---- what is happening, and the next step ----
+    text(line, now.line);
+    show(dot, !!now.dot);
+    if (now.dot) attr(dot, 'class', `dot ${now.dot}`);
+    action = now.action ?? null;
+    show(act, !!action);
+    if (action) {
+      attr(act, 'class', `${action === 'host' ? 'bigbtn' : 'ghostbtn'}${now.later ? ' later' : ''}`);
+      setIcon(actIcon, ACTIONS[action].icon);
+      text(actLabel, ACTIONS[action].label);
+    }
+
+    // Taking a code: the host's reply step, a guest without an offer, and a guest without internet (its Scan is the action).
+    const takes = manual && !now.action && !now.found && (isHost || needOffer);
+    const may = takes || action === 'scan';
+    show(take, takes);
+    take.classList.toggle('later', isHost && !p.offerCode);
+    text(scanLabel, isHost ? 'Scan reply' : 'Scan code');
+    attr(pasteBtn, 'aria-expanded', String(pasting));
+    show(reply, may && pasting);
+    attr(replyInput, 'aria-label', isHost ? 'Reply code' : "Host's code");
+    attr(replyInput, 'placeholder', isHost ? 'Paste reply' : 'Paste code');
+
+    show(tabs, isHost);
+    attr(tabCode, 'aria-selected', String(!manual));
+    attr(tabLan, 'aria-selected', String(manual));
+    tabCode.disabled = manual && !p.relayAvailable;
+    // Without internet the other way still works: its tab asks for attention once, and never switches by itself.
+    if (now.offline && !wasOffline && isHost) once(tabLan, 'ask', 1200, 'tabAsk');
+    wasOffline = !!now.offline;
+
+    // The status line already says what the store reports for a failed link.
+    const err = (may && problem) || (p.error === now.line ? '' : (p.error ?? ''));
+    text(error, err);
+    show(error, !!err);
+  }
+
+  return { el, update };
 }

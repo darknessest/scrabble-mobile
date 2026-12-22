@@ -11,15 +11,16 @@ export const T = {
    * Delay between consecutive tiles of one beat (ms). The CSS reads these as --stg-* custom properties set from here.
    * flight: between the score flights of several moves arriving in one render, so each reads as its own.
    */
-  stagger: { stamp: 35, reveal: 60, deal: 45, recall: 25, sheen: 40, flight: 160 },
+  stagger: { stamp: 35, reveal: 60, deal: 45, recall: 25, hop: 30, sheen: 40, flight: 160 },
   /**
    * Per-moment durations (ms), mirrored by the keyframes in tiles.css. chip: the '+N' chip's in-place rise and fade. The score
    * flight (flight.ts): the chip pops (pop, the CSS reads it as --chip-pop), holds still to be read (hold), then flies to the
-   * plaque (flight) and dissolves over the last `fade` of it; the plaque counts up as it lands.
+   * plaque (flight) and dissolves over the last `fade` of it; the plaque counts up as it lands. sink: a swapped tile goes behind
+   * the ledge. lean, rest: the first game's hint leans out, rests, and goes back.
    */
   dur: {
-    land: 130, stamp: 150, reveal: 180, rise: 200, flip: 220, recall: 200, drop: 140, back: 180, shake: 280, sheen: 500, chip: 800,
-    pop: 120, hold: 200, flight: 440, fade: 160
+    land: 130, stamp: 150, reveal: 180, rise: 200, hop: 260, flip: 220, recall: 200, drop: 140, back: 180, shake: 280, sheen: 500, chip: 800,
+    pop: 120, hold: 200, flight: 560, fade: 120, sink: 180, lean: 420, rest: 180
   }
 } as const;
 
@@ -49,19 +50,19 @@ export function watchReduced(fn: () => void): void {
 }
 
 /** Running one-shot classes per element, so a repeated once() restarts cleanly instead of being cut short by the earlier timer. */
-const running = new WeakMap<HTMLElement, Map<string, () => void>>();
+const running = new WeakMap<Element, Map<string, () => void>>();
 
 /**
  * Adds a one-shot class and removes it on the element's own animationend, or after `fallbackMs` (animationend never fires for
  * an element that is hidden or has no animation). Re-adding restarts the animation. With `name`, only the end of that keyframes
  * animation counts (another animation on the same element, or on its ::before/::after, may end first).
  */
-export function once(el: HTMLElement, cls: string, fallbackMs = 700, name?: string): void {
+export function once(el: HTMLElement | SVGElement, cls: string, fallbackMs = 700, name?: string): void {
   let mine = running.get(el);
   mine?.get(cls)?.();
   if (el.classList.contains(cls)) {
     el.classList.remove(cls);
-    void el.offsetWidth; // restart the animation
+    el.getBoundingClientRect(); // restart the animation
   }
   el.classList.add(cls);
   let timer = 0;

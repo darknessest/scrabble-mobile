@@ -13,6 +13,12 @@ TURN servers if configured (optional, see below), and failing that it carries th
 - The first socket of a role binds the role to its token; the binding is kept in the room's storage (it survives hibernation)
   and is deleted when the room expires. A socket with a different token is accepted and closed at once with `4003`, and the
   connected socket stays.
+- The host can open the client seat with `{"t":"seat","open":true}` and close it with `false`; the app keeps it open until the
+  game starts. While it is open, a client with a different token takes the seat over if no client socket is connected, or if
+  the connected one last sent `{"t":"away","away":true}` (its page went to the background; that socket is closed with `4000`).
+  That is how a friend moves from the browser to the installed app, which keeps its own storage and so has another token:
+  iOS keeps the browser page's socket open in the background. The previous token then gets `4003`. The default is closed,
+  the relay ignores `seat` from a client and `away` from a host, and the host role never changes hands.
 - One socket per role. A newer socket with the bound token replaces the older one, which is closed with code `4000`.
 - The relay forwards `{"t":"signal","data":…}` from one role to the other. It sends each side `{"t":"peer","present":…}`
   when it joins and whenever the other side joins or leaves.

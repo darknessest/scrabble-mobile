@@ -12,7 +12,7 @@ src/
   net/         protocol types, WebRTC link (relay or manual), compact SDP codec, room codes, QR helpers
   app/         app state store, session authority (host/solo), client, timer, persistence glue
   ui/          view: screens, board, rack, sheets, toasts (renders AppState, calls AppActions)
-  main.ts      wiring only
+  main.ts      wiring only, plus the ?go= home-screen shortcuts
 relay/         Cloudflare Worker + Durable Object signaling relay (separate package, deployed with wrangler)
 ```
 
@@ -60,31 +60,39 @@ the exports listed below.
   Promise<string[] | null>` (IndexedDB only, used by the worker). Downloaded `*.json.gz` sources are flattened
   to an uppercase, newline-joined word list (2–15 letters, alphabet letters only) and stored as one string with a format version, so
   a format change forces a fresh download. A failed download is never stored; there are no tiny fallback word lists.
-- `storage/db.ts`: a small IndexedDB wrapper (`idbGet`, `idbPut`, `idbDelete`). A blocked upgrade is not fatal. The upgrade from
+- `storage/db.ts`: a small IndexedDB wrapper (`idbGet`, `idbPut`, `idbDelete`, and `idbAtomic` for several steps in one
+  transaction). A blocked upgrade is not fatal. The upgrade from
   the previous app parks its `last-session` record in `kv` and its downloaded dictionaries as `legacy:{key}` in `dicts`; if
   carrying the dictionaries aborts the upgrade, it retries without them. `dict/dictionary.ts` converts a parked dictionary on
   first read.
 - `storage/persist.ts`: `Snapshot { schema: 4, savedAt, role, me, session, game | null, view | null, room | null, turnMsLeft }`,
-  `saveSnapshot`, `loadSnapshot` (also migrates the previous app's `last-session` snapshot for solo and host games), `clearSnapshot`
-  (removes every saved copy).
+  kept under three keys that never replace each other: `snapshot:solo`, `snapshot:friend` (a started two-player game, host or
+  client) and `snapshot:invite` (a host game nobody has played on; it is deleted when that game starts). `slotOf` names the slot of
+  a session (null for a client before the start: its room is in the URL). `saveSnapshot`, `loadSnapshots`, `clearSnapshot(slot)`.
+  Loading moves the single `snapshot` of earlier versions, and the previous app's `last-session` record, to their slot in the
+  same transaction; a newer save in the slot wins.
 - `platform/sw.ts` + `public/sw.js` (generated precache list via a Vite plugin): `registerServiceWorker(onUpdateReady)`, `applyUpdate()`.
   The whole build, including the worker chunk, is precached on first load. The shell is cache-first. A new version waits until the
   user applies it (there is no unregister-and-reload button); the tab that applies it reloads. The newest previous build's cache
-  is kept and serves same-origin misses, so other tabs still on that build keep loading its lazy chunks offline.
+  is kept and serves same-origin misses, so other tabs still on that build keep loading its lazy chunks offline. The iOS launch
+  images (`public/splash/`) stay out of the precache: they are read only while the app is added to the Home Screen.
 
 ## Networking (src/net, relay/)
 
-- `protocol.ts`: host to client `state | reject | draft`; client to host `hello | intent | draft`. The data channel is reliable and
-  ordered, so there is no sequencing, acknowledgement or retry layer. Every host change is broadcast as a full redacted `state` with a
-  monotonic `session.rev`. Clock values are relative durations. The host attributes every client message to the session's remote
-  player; there are no player ids on the wire.
+- `protocol.ts`: host to client `state | reject | draft | bye`; client to host `hello | intent | draft | bye`. The data channel is
+  reliable and ordered, so there is no sequencing, acknowledgement or retry layer. Every host change is broadcast as a full
+  redacted `state` with a monotonic `session.rev`. Clock values are relative durations. The host attributes every client message
+  to the session's remote player; there are no player ids on the wire.
   The `ready` and `rematch` intents carry the `session.rev` and the rules the guest was shown; the host ignores one older than its
   last rules change or for rules other than its current ones (revs are re-issued after a host restart that lost its last save), so
   a tap made against rules the host has since changed never counts as agreement (a missing rev or rules, from an older build, is
-  accepted).
-- `peer.ts`: `PeerLink { status, send, onMessage, onStatus, close }`.
+  accepted). `bye` says that a player leaves on purpose; it goes out before the link closes (250 ms later) and is never sent on a
+  reload. `session.wins` counts the series. Both are additions older builds ignore: `PROTOCOL_VERSION` is 2.
+- `peer.ts`: `PeerLink { status, send, onMessage, onStatus, seatOpen?, close }`.
   - `createRelayLink({ relayUrl, room, role, token, iceServers })`: WebSocket signaling through the relay, trickle ICE, automatic ICE
-    restart and re-join after drops or reloads. Close code 4003 (role taken by another device) is final, not retried. If a host offer
+    restart and re-join after drops or reloads. Close code 4003 (role taken by another device) is final, not retried; its text
+    "Game is full" is what the pair screen keys on. A host link has `seatOpen(open)`: whether another device may take the client's
+    seat (the store opens it until the game starts). A client link tells the relay when its page is in the background. If a host offer
     has not connected within 10 s, the host escalates: it asks the relay for TURN servers (`turn-request`; answered `turn` or
     `turn-denied`) and restarts ICE onto them; if that fails too, it switches the link to relay frames (`{t:'game'}` over the relay
     socket) and tells the client with a `fallback` signal. Frames stay for the life of the link, so messages never race across two
@@ -100,7 +108,10 @@ the exports listed below.
   throttled, downscaled jsQR scan.
 - `relay/`: a Worker plus a Durable Object per room (SQLite-backed, WebSocket hibernation). `GET /room/:code?role=host|client&token=…`
   upgrades to WebSocket; a missing or malformed token gets 403. The first socket of a role binds the role to its token until the
-  room expires; a socket with another token is closed with 4003. There is one socket per role, and a new socket with the bound
+  room expires; a socket with another token is closed with 4003. One exception: while the host keeps the client's seat open
+  (`{t:'seat', open}`, closed by default), another device may take it when no client socket is there or the one there says its page
+  is in the background (`{t:'away', away}`; iOS keeps such a page's socket open). So a friend can move from the browser to the
+  installed app, and nobody can take over a running game. There is one socket per role, and a new socket with the bound
   token replaces the old one (4000). The relay forwards `{t:'signal'}` and `{t:'game'}` envelopes to the other role and sends
   `{t:'peer', present}` presence notices. Origins are allow-listed, upgrades are rate-limited per IPv4 address or IPv6 /64 (429),
   idle rooms expire through an alarm, and message sizes are capped. `relay/src/turnBroker.ts` is one global Durable Object that
@@ -121,8 +132,15 @@ the exports listed below.
 - The session authority (host or solo) runs every action through `core/rules` with the session dictionary, then broadcasts each
   peer's `toView`, persists the snapshot, and arms the timer and the endgame check. An action that arrives after the turn's deadline
   times the turn out instead. The client sends intents and keeps its draft until `state` (moveNumber changed) or `reject` arrives;
-  word errors are left to the host's dictionary, so only geometry and rack errors stay local. A resumed host game that has not
-  started goes back to the pair screen to share the invite again.
+  word errors are left to the host's dictionary, so only geometry and rack errors stay local. Tiles placed while waiting stay
+  through the other player's turn unless one of their squares was taken.
+- Saved games: `state.saved` offers the solo game and the one with a friend on Home. A finished game with a friend stays for 30
+  minutes, for its results and the rematch. An invite younger than that is reopened at boot on the pair screen with the same room;
+  leaving it drops it. `?go=solo` and `?go=host` (the manifest's shortcuts) are read once in `main.ts` and never replace a game.
+- The turn clock runs or is held in one place (`clockHeld` in the store). `clock.heldMs` is the time left while it is held: two
+  players, while the other one is away; solo, until the dictionary is in memory, while the page is hidden, and after a turn nobody
+  touched ran out. The host draws the starter at Go; a rematch starts with the other player. A `bye` sets `state.gone`, clears the
+  Ready marks before the start and takes the host back to the invite.
 - `actions.setSessionSettings(patch)`: only the authority changes the rules, and only before the countdown (the host in the lobby)
   or after the game ends (host or solo). Before the start a new tile set deals a new bag and every change clears both Ready flags;
   after the end the next game is built from the new rules and the other player agrees again through Rematch. The host's own Ready
@@ -131,11 +149,28 @@ the exports listed below.
   the full state; ending the session clears it. A join link opened in a tab that already runs the app arrives as a `hashchange`.
 - While online, the dictionary for the chosen tile set is fetched as soon as it is known to be missing (boot, a tile-set change,
   coming back online), so the first offline game already has it. The session dictionary is requested once per session; a failed
-  download is retried by the next session, by coming back online, or from the Menu.
+  download is retried by the next session, by coming back online, from the Menu, from Home's tile-set button, or from the big
+  button in a game.
 - The view (`ui/`) builds the 225-cell board once and patches cells. It supports tap-to-select / tap-to-place, drag and drop with
   pointer events, keyboard navigation, and aria labels. Layout: one `100dvh` grid that never scrolls; the board side length is
-  `min(free width, free height)`. Design reference: `docs/design/mockup.html`.
-- Feedback layer (`docs/design/ux-polish.md`):
+  `min(free width, free height)`. What is built and why: `docs/design/ux-polish.md` (first design: `docs/design/mockup.html`).
+- Screens (`ui/index.ts`): Home, Join, Pair and the game, one at a time; the ready gate and the results (`ui/overlays.ts`) are
+  stages over the game, the Menu, the blank picker and the unseen tiles (`ui/sheets.ts`) are sheets, the camera is `ui/scanner.ts`,
+  the code field `ui/codefield.ts`. What lies under something else is `inert`. Leaving elements play their exit first
+  (`leaving()` in `ui/dom.ts`), which also makes iOS read the bar colours again (`retint()`).
+- The table (`ui/game.ts`): `board.ts`, `rack.ts`, `drag.ts` (drags, and taps on release for touch), `cursor.ts` (the typing
+  cursor: view-only state; tiles go down through the same store actions as a tap). A lost link has no overlay: the big button and
+  the friend's plaque say it after 1.5 s (`relink` and `linkOver` in `ui/format.ts` hold what the way back is called).
+- History: one entry of ours lies over the plain one while anything but Home is open, so Back closes the top layer, leaves pairing
+  or the lobby, or opens the Menu over a game. Our entries carry marks (`scrabbleOverlay`, and `scrabbleRest` on the plain one), so an
+  arrival without a mark is a link. The rules are in the comment block at the top of `mountUi`.
+- Clocks: `frame()` in `ui/index.ts` draws them, once a second, or with every frame during the ready countdown; the store's own
+  ticker only ends turns and countdowns.
+- Styles, in load order: `style.css` (theme, shared controls, the game screen's layouts), `flow.css` (overlays, sheets, Home, Join,
+  Pair), `tiles.css` (tile motion), `lobby.css` (rules chips, gate, results), `chrome.css` (press feel, scoreboard, dock),
+  `sheets.css` (sheet and screen motion, switches, toasts), `contrast.css` (more contrast, forced colours). `--fs` on the root is the
+  system text size; only sheets, toasts and Home use it.
+- Feedback layer:
   - `ui/events.ts`: `diffEvents(prev, next)` turns two consecutive `AppState`s into `UiEvent`s (deal, draw, move, pass, exchange,
     turn, reject, ready, rules, start, link, over). `ui/index.ts` computes them once per frame and hands them to the views and to
     `fx`, so nothing animates or sounds on a first render or a resume, and a remote change sounds the same as a local one.
@@ -145,11 +180,12 @@ the exports listed below.
     Vibration uses `navigator.vibrate`, so it exists only on Android.
   - `ui/motion.ts`: shared durations and easings (`T`), `reduced()` and `watchReduced()`, one-shot CSS classes (`once`), FLIP, and
     count-up numbers. Tile keyframes live in `ui/tiles.css`. Reduced motion turns movement into short fades.
-  - `ui/flight.ts`: the score flight. A played word's `+N` chip pops on its last tile; with the Score flight switch on (`prefs`,
+  - `ui/announce.ts`: one polite live region that says what a sighted player sees happen (moves, turns, drawn tiles, the word in
+    progress, the connection, the last seconds), from the same events; a toast's own text is not repeated.
+  - `ui/flight.ts`: the score flight. A played word's `+N` chip pops at its end; with the Score flight switch on (`prefs`,
     a device preference, off under reduced motion) a copy flies in a fixed layer to the scorer's plaque and dissolves into it.
     `board.update` returns the flights it started and reports each landing, and `game.ts` holds that plaque's count-up until then;
     a hidden page, a resize, a sheet, leaving the game or a new game lands them at once. Otherwise the chip rises in place.
   - `ui/rules.ts`: the rules line (tile set, timer, minimum word length as native `<select>` chips), used on Home, in the lobby, on
     the game-over screen and read-only in the Menu.
-  - `ui/wake.ts`: a Screen Wake Lock while a game is on screen. Sheets push a history entry, so the back gesture closes them; a
-    hidden tab shows "your turn" in its title and app badge.
+  - `ui/wake.ts`: a Screen Wake Lock while a game is on screen. A hidden tab shows "your turn" in its title and app badge.

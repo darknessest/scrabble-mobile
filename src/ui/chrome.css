@@ -7,7 +7,7 @@
 .play, .dock .ib, .hud .bag, .ghostbtn, .bigbtn, .letters .lt {
   transition: transform 0.12s, scale 160ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)), filter 160ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1));
 }
-.play:not(:disabled):not(.off):active, .dock .ib:not(:disabled):active, .hud .bag:not(:disabled):active,
+.play:not(:disabled):not([aria-disabled='true']):not(.off):active, .dock .ib:not(:disabled):not([aria-disabled='true']):active, .hud .bag:not(:disabled):active,
 .ghostbtn:not(:disabled):active, .bigbtn:not(:disabled):active, .letters .lt:active {
   scale: 0.97; filter: brightness(0.96); transition-duration: 80ms;
 }
@@ -28,6 +28,12 @@
 .plq.r.on::after { transform-origin: right center; }
 .plq.on.draw::after { animation: plqDraw 220ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)); }
 @keyframes plqDraw { from { scale: 0 1; } }
+/* The friend is out of reach. */
+.plq { transition: opacity 200ms; }
+.plq.away { opacity: 0.45; }
+/* The last seconds: one beat with every new one. */
+.clk.beat { animation: clkBeat 300ms var(--ease-out); }
+@keyframes clkBeat { 40% { scale: 1.08; } }
 /* Pass / exchange / timeout: a small icon rises from the player's score and fades. */
 .plq .fl {
   position: absolute; left: calc(100% + 6px); bottom: 0.08em; width: 18px; height: 18px; color: var(--gold-hi); pointer-events: none;
@@ -43,27 +49,37 @@
 /* ---- dock ---- */
 .dock .ib.on { background: rgba(232, 184, 61, 0.2); color: var(--gold-hi); }
 /* Exchange with a short bag: looks off, still answers a tap with the reason. */
-.ib.dim, .pop button.dim { opacity: 0.36; }
+.pop button[aria-disabled='true'] { opacity: 0.36; }
+/* The big button while the link to the friend is being mended, and while the dictionary comes in (a bar along its bottom edge). */
+.play .spin { flex: none; width: 18px; height: 18px; border-width: 2.5px; }
+.play.load { position: relative; overflow: hidden; }
+.play.load::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--gold); transform-origin: left;
+  scale: max(0.04, var(--loaded, 0)) 1; transition: scale 200ms linear;
+}
 /* Armed Pass: Play turns gold and asks; the line under the label runs down the 3 s it waits. */
 .play.armed {
   position: relative; padding-left: 8px; padding-right: 8px; background: var(--gold-hi); color: var(--gold-ink);
   box-shadow: inset 0 -3px 0 var(--gold-edge), 0 0 0 2px var(--gold), 0 4px 12px rgba(0, 0, 0, 0.25);
 }
-.pop button.on { color: var(--gold-hi); }
 .play.armed::after {
   content: ''; position: absolute; left: 24%; right: 24%; bottom: 7px; height: 2px; border-radius: 1px; background: currentColor; opacity: 0.5;
   animation: armTimer 3s linear forwards;
 }
 @keyframes armTimer { to { scale: 0 1; } }
-/* Squat: Play is about 82 px wide, so "End game?" needs 13 px to fit on one line; a wider font wraps it instead of cutting it. */
+/* Folded upright, the big button is about 82 px wide. A gold one says it in words alone ("Results"), on two lines if it has to
+   ("Scan code"). "End game?" needs 13 px to fit on one line. */
 @media (min-aspect-ratio: 13/20) and (max-aspect-ratio: 21/20) and (max-height: 760px) and (min-width: 460px) {
-  .play.armed { flex-direction: row; gap: 4px; padding: 0 4px; font-size: 13px; }
-  .play.armed > span:not(.pts) { white-space: normal; text-align: center; }
-  .play.armed::after { bottom: 5px; }
+  .dock > .play:not([aria-disabled='true']):not(.off):not(.bad) .ico { display: none; }
+  .dock > .play:not([aria-disabled='true']):not(.off):not(.bad) > span:not(.pts) { white-space: normal; text-align: center; line-height: 1.1; }
+  .dock .play.armed { padding: 0 4px; font-size: 13px; }
+  .dock .play.armed::after { bottom: 5px; }
 }
+/* The big button does something else now, so its label fades in (exchange mode: its width just changes). */
+.play .fresh { animation: fade 120ms ease-out; }
 
 @media (prefers-reduced-motion: reduce) {
-  .play:not(:disabled):not(.off):active, .dock .ib:not(:disabled):active, .hud .bag:not(:disabled):active,
+  .play:not(:disabled):not([aria-disabled='true']):not(.off):active, .dock .ib:not(:disabled):not([aria-disabled='true']):active, .hud .bag:not(:disabled):active,
   .ghostbtn:not(:disabled):active, .bigbtn:not(:disabled):active, .letters .lt:active { scale: none; }
   /* A static line instead of a running one. */
   .play.armed::after { animation: none !important; }

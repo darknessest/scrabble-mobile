@@ -5,6 +5,7 @@ import type { AppState, SessionSettings } from './types';
 type Prefs = AppState['prefs'];
 
 const KEY = 'scrabble.prefs';
+const BEST_KEY = 'scrabble.best';
 
 export function sanitizePrefs(raw: unknown): Prefs {
   const p = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
@@ -43,6 +44,25 @@ export function savePrefs(store: AppDeps['prefs'], prefs: Prefs): void {
     store.setItem(KEY, JSON.stringify(prefs));
   } catch {
     // Storage blocked or full: the prefs still apply for this visit.
+  }
+}
+
+/** Best solo scores by `${DictKey}:${minWordLength}`. */
+export function loadBest(store: AppDeps['prefs']): AppState['best'] {
+  try {
+    const raw: unknown = JSON.parse(store.getItem(BEST_KEY) ?? 'null');
+    if (!raw || typeof raw !== 'object') return {};
+    return Object.fromEntries(Object.entries(raw).filter(([, score]) => Number.isFinite(score)));
+  } catch {
+    return {};
+  }
+}
+
+export function saveBest(store: AppDeps['prefs'], best: AppState['best']): void {
+  try {
+    store.setItem(BEST_KEY, JSON.stringify(best));
+  } catch {
+    // Storage blocked or full: the record still counts for this visit.
   }
 }
 

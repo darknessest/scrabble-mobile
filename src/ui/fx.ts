@@ -37,8 +37,12 @@ export interface FxOptions {
   mine?: boolean;
 }
 
-/** True where navigator.vibrate exists (Android); the Vibration switch is shown only there. */
-export const canVibrate = typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
+/** A touch device with navigator.vibrate (Android; desktop Chromium has the call but no motor): only there the switch shows. */
+export const canVibrate =
+  typeof navigator !== 'undefined' &&
+  typeof navigator.vibrate === 'function' &&
+  typeof matchMedia === 'function' &&
+  matchMedia('(any-pointer: coarse)').matches;
 
 let haptics = true;
 let lastLow = -Infinity;

@@ -46,6 +46,8 @@ export interface PeerLink {
   /** Both return an unsubscribe function. */
   onMessage(handler: (msg: WireMessage) => void): () => void;
   onStatus(handler: (status: LinkStatus, detail: string | null) => void): () => void;
+  /** Relay hosts only: whether another device may take the client seat while nobody is there. Kept across reconnects. */
+  seatOpen?(open: boolean): void;
   close(): void;
 }
 
@@ -339,6 +341,8 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
   /** Host: the client confirmed frames since it last (re)joined. */
   let framesAcked = false;
   // Host only.
+  /** What the app last said about the client seat; null leaves the relay's default (closed). */
+  let seat: boolean | null = null;
   let attemptTimer: ReturnType<typeof setTimeout> | undefined;
   let turnAsked = false;
   /** Between the TURN request and the relay's answer. */
@@ -350,8 +354,16 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
   connect(); // throws on a malformed relay URL, before anything needs cleaning up
   const pingTimer = setInterval(keepAlive, PING_MS);
   window.addEventListener('online', reconnectNow);
+  if (role === 'client') document.addEventListener('visibilitychange', sendAway);
   refresh();
-  return core.link;
+  if (role === 'client') return core.link;
+  return Object.assign(core.link, {
+    seatOpen(open: boolean) {
+      if (open === seat) return;
+      seat = open;
+      sendSeat();
+    },
+  });
 
   function refresh() {
     const state = pc?.connectionState;
@@ -383,6 +395,8 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
       attempts = 0;
       lastHeard = Date.now();
       log('joined the room');
+      if (role === 'host') sendSeat();
+      else if (document.hidden) sendAway();
       refresh();
     };
     ws.onmessage = (event) => {
@@ -404,7 +418,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     if (code === RELAY_REPLACED) {
       fatal = 'Opened elsewhere';
     } else if (code === RELAY_TAKEN) {
-      fatal = role === 'host' ? 'Room taken by another device' : 'Seat taken by another device';
+      fatal = role === 'host' ? 'Room taken by another device' : 'Game is full';
     } else if (code === RELAY_EXPIRED && !everConnected) {
       fatal = 'Room expired';
     } else {
@@ -461,6 +475,19 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
 
   function sendRelay(msg: object) {
     if (socketOpen) socket!.send(JSON.stringify(msg));
+  }
+
+  /** Older relays ignore this message: the seat then stays with the first device. */
+  function sendSeat() {
+    if (seat !== null) sendRelay({ t: 'seat', open: seat });
+  }
+
+  /**
+   * Client: in the background this page offers its seat (the relay hands it on only while the host keeps the seat open), so a
+   * player who leaves the browser for the installed app can sit down there; iOS keeps the browser page's socket connected.
+   */
+  function sendAway() {
+    sendRelay({ t: 'away', away: document.hidden });
   }
 
   function sendSignal(data: Signal) {
@@ -706,6 +733,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     clearTimeout(retryTimer);
     endAttempt();
     window.removeEventListener('online', reconnectNow);
+    document.removeEventListener('visibilitychange', sendAway);
     if (socket) {
       socket.onopen = socket.onmessage = socket.onclose = null;
       socket.close(1000);

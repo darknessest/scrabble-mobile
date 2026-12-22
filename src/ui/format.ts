@@ -2,11 +2,15 @@ import type { AppState } from '../app/types';
 import { TILE_SETS } from '../core/tiles';
 import type { GameView, HistoryEntry, PlayerId } from '../core/types';
 import { h, icon } from './dom';
+import type { IconName } from './icons';
 
 export function mmss(ms: number): string {
   const s = Math.max(0, Math.ceil(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
+
+/** ms until mmss(left) reads differently, for a clock running down. */
+export const nextSecond = (left: number): number => left % 1000 || 1000;
 
 /** A score or an adjustment in digits, with a real minus sign ('-' is a hyphen); `plus` also signs a gain: '+8', '−3'. */
 export function num(n: number, plus = false): string {
@@ -52,6 +56,23 @@ export function entryNodes(e: HistoryEntry | null): Node[] {
 
 export function entryKey(e: HistoryEntry | null): string {
   return e ? `${e.moveNumber}${e.type}` : '-';
+}
+
+/**
+ * Waiting will not bring the friend back: the link has given up, or it was made on the same Wi-Fi, where only a new pair of codes
+ * makes another (a dropped one mends itself or fails).
+ */
+export function linkOver({ link, pair }: AppState): boolean {
+  const { status } = link;
+  return status === 'failed' || status === 'closed' || status === 'idle' || (pair.method === 'manual' && status !== 'connected' && status !== 'reconnecting');
+}
+
+/** What a.reconnect() does, as a button says it: the same room once more, or on the same Wi-Fi a new pair of codes. */
+export function relink(s: AppState): { icon: IconName; label: string; aria: string } {
+  const friend = nameOf(s, s.opponent);
+  if (s.pair.method !== 'manual') return { icon: 'again', label: 'Retry', aria: `Connect to ${friend} again` };
+  if (s.role === 'host') return { icon: 'host', label: 'New code', aria: `Show ${friend} a new code` };
+  return { icon: 'scan', label: 'Scan code', aria: `Scan a new code from ${friend}` };
 }
 
 export function points(n: number): string {

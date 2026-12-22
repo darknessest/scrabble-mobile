@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="felt" cx="50%" cy="38%" r="75%">
+      <stop offset="0" stop-color="#2b6a52" />
+      <stop offset=".6" stop-color="#1e4d3b" />
+      <stop offset="1" stop-color="#143629" />
+    </radialGradient>
+    <linearGradient id="face" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fbf0d4" />
+      <stop offset="1" stop-color="#ebd3a0" />
+    </linearGradient>
+  </defs>
+  <rect id="table" width="512" height="512" fill="url(#felt)" />
+  <g id="tile">
+    <g transform="rotate(-6 256 248)">
+      <rect x="100" y="112" width="312" height="312" rx="46" fill="#0b2018" fill-opacity=".38" />
+      <rect x="100" y="92" width="312" height="318" rx="46" fill="#b98e52" />
+      <rect x="100" y="92" width="312" height="302" rx="46" fill="url(#face)" />
+      <g fill="#2a1d10">
+        <path transform="translate(-14 -10)" fill-rule="evenodd" d="M219 150h62l82 190h-56l-15-38h-86l-15 38h-54zM250 197l-28 66h55z" />
+        <path d="M370 326h12v48h-14v-32l-10 4v-12z" />
+      </g>
+    </g>
+  </g>
+</svg>

@@ -5,11 +5,24 @@ import { createManualClient, createManualHost, createRelayLink } from './net/pee
 import { joinUrl, newRoomCode, normalizeRoomCode, relayToken, roomFromLocation } from './net/room';
 import { decodeSdp } from './net/sdpCodec';
 import { applyUpdate, registerServiceWorker } from './platform/sw';
-import { clearSnapshot, loadSnapshot, saveSnapshot } from './storage/persist';
+import { clearSnapshot, loadSnapshots, saveSnapshot } from './storage/persist';
 import { mountUi } from './ui/index';
 
 const relayUrl = import.meta.env.VITE_RELAY_URL;
 if (relayUrl) relayToken(); // minted at startup, before any tab can join
+
+// A home-screen shortcut (?go=solo, ?go=host in the manifest) counts once: a reload must not start or resume a game again. A
+// join link says more, so it wins. Other parameters (the ?ice=relay test setting) and the entry's state stay.
+const launch = takeLaunch();
+
+function takeLaunch(): 'solo' | 'host' | null {
+  const url = new URL(location.href);
+  const go = url.searchParams.get('go');
+  if (go === null || roomFromLocation()) return null;
+  url.searchParams.delete('go');
+  history.replaceState(history.state, '', url);
+  return go === 'solo' || go === 'host' ? go : null;
+}
 
 // The startup join below passes through endSession's showRoom(null) and back to the same URL, which would drop a sheet's
 // history marker from the entry a reload restored; it is put back so mountUi can adopt that entry (see ui/index.ts).
@@ -22,7 +35,7 @@ const app = createApp({
     status: dictStatus,
     ensure: (key, onProgress) => ensureDict(key, (loaded, total) => onProgress(total ? loaded / total : 0)),
   },
-  storage: { save: saveSnapshot, load: loadSnapshot, clear: clearSnapshot },
+  storage: { save: saveSnapshot, load: loadSnapshots, clear: clearSnapshot },
   net: {
     relay: relayUrl ? (room, role, log) => createRelayLink({ relayUrl, room, role, token: relayToken(), log }) : null,
     manualHost: (log) => createManualHost({ log }),
@@ -64,6 +77,13 @@ const app = createApp({
         if (document.visibilityState === 'hidden') fn();
       });
     },
+    onShow(fn) {
+      addEventListener('pageshow', () => fn());
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') fn();
+      });
+    },
+    launch,
     copy: (text) => navigator.clipboard.writeText(text),
     showRoom(room) {
       // The same URL keeps the entry's state, so a sheet's history entry keeps its marker through the Menu's Resync.
