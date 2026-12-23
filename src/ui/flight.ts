@@ -23,7 +23,8 @@ export interface Flights {
   layer: HTMLElement;
   /**
    * Flies `chip` (on the board, popping in place) to `target()` after `wait` ms; `target` is read, and both are measured, at
-   * flight start. `land` runs exactly once: as the chip reaches the score, or at once when the flight is settled or cannot start.
+   * flight start. It never leaves before a chip sent earlier: at least T.stagger.flight after that one's departure. `land` runs
+   * exactly once: as the chip reaches the score, or at once when the flight is settled or cannot start.
    */
   send(chip: HTMLElement, wait: number, target: () => Element | null, land: () => void): void;
   /** Lands every flight now: the chips go, and each `land` runs. */
@@ -48,6 +49,11 @@ interface Flight {
 export function createFlights(): Flights {
   const layer = h('div', { class: 'flights', 'aria-hidden': 'true' });
   const live = new Set<Flight>();
+  /** When the last chip sent is due to leave the board, and when the last one that left did (performance.now()). */
+  let due = 0;
+  let left = -Infinity;
+  /** That last one's flight: a stall right after it left holds it at the start, so its own clock counts, not only the time. */
+  let ahead: Animation | null = null;
 
   function send(chip: HTMLElement, wait: number, target: () => Element | null, land: () => void): void {
     let timer = 0;
@@ -63,6 +69,16 @@ export function createFlights(): Flights {
       land();
     }
     function start(): void {
+      // After a stall several timers fire at once: each chip still leaves after the one sent before it, and a beat later.
+      const now = performance.now();
+      const flown = ahead?.playState === 'running' ? Number(ahead.currentTime) : Infinity;
+      const gap = T.stagger.flight - Math.min(now - left, flown);
+      const queued = [...live];
+      if (gap > 0 || queued.slice(0, queued.indexOf(flight)).some((f) => !f.aloft)) {
+        timer = window.setTimeout(start, Math.max(gap, 16));
+        return;
+      }
+      left = now;
       const to = target();
       const a = chip.isConnected ? chip.getBoundingClientRect() : null;
       const b = to?.isConnected ? to.getBoundingClientRect() : null;
@@ -104,6 +120,7 @@ export function createFlights(): Flights {
         { duration: T.dur.flight, fill: 'forwards' }
       );
       if (!travel) return end();
+      ahead = travel;
       const fade = animate(copy, [{ opacity: '1' }, { opacity: '0' }], {
         duration: T.dur.fade,
         delay: T.dur.flight - T.dur.fade,
@@ -114,8 +131,10 @@ export function createFlights(): Flights {
       travel.addEventListener('finish', end);
       timer = window.setTimeout(end, T.dur.flight + SLACK);
     }
+    const now = performance.now();
+    due = Math.max(now + wait, live.size ? due + T.stagger.flight : 0);
     live.add(flight);
-    timer = window.setTimeout(start, wait);
+    timer = window.setTimeout(start, due - now);
   }
 
   function settle(onlyAloft = false): void {

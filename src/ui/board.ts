@@ -77,7 +77,8 @@ export interface Launch {
   session: string;
   player: PlayerId;
   moveNumber: number;
-  score: number;
+  /** The player's score with this word in it: what the plaque counts to when the chip lands. */
+  total: number;
 }
 
 /** The score flight's ends that the game screen owns: the plaques, and the layer the chips fly in. */
@@ -285,15 +286,10 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
 
   /**
    * A word was played: my tiles stamp, the opponent's drop in, a +N chip pops on the last tile; a bingo adds the sheen. With
-   * `flying` the chip then flies to the scorer's plaque, no sooner than `after` ms from now, else it rises in place (null: no
-   * chip). Returns the launch and when it departs.
+   * `total` (the scorer's score now) the chip then flies to their plaque, else it rises in place. An `earlier` word of a
+   * catch-up has neither chip nor sheen: its cells may hold several words.
    */
-  function playMove(
-    e: Extract<UiEvent, { t: 'move' }>,
-    board: Board,
-    flying: boolean | null,
-    after: number
-  ): { launch: Launch; departs: number } | null {
+  function playMove(e: Extract<UiEvent, { t: 'move' }>, board: Board, total: number | null, earlier: boolean): Launch | null {
     const mine = e.by === 'me';
     const cls = mine ? 'stamp' : 'reveal';
     const n = e.cells.length;
@@ -312,26 +308,26 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
       tiles.push(t);
     });
     const settled = Math.max(0, n - 1) * step + dur;
-    if (e.bingo) {
+    if (e.bingo && !earlier) {
       for (const t of tiles) {
         t.style.setProperty('--sheen0', `${settled}ms`);
         once(t, 'sheen', settled + T.dur.sheen + n * T.stagger.sheen + SLACK, 'tSheen');
       }
     }
-    if (!n || flying === null) return null;
+    if (!n || earlier) return null;
     const taken = (x: number, y: number) => !!board[y]?.[x];
     const { i: at, edge } = wordEnd(e.cells[n - 1], readsDown(e.cells, taken), taken);
     const host = cells[at].btn;
     const delay = Math.max(0, n - 1) * step + dur / 2;
-    if (!fly || !flying || !fly.target(e.player)) {
+    if (!fly || total === null || !fly.target(e.player)) {
       gain(host, edge, e.score, e.bingo, delay);
       return null;
     }
     // Pop, hold to be read, then fly.
-    const launch: Launch = { session, player: e.player, moveNumber: e.moveNumber, score: e.score };
-    const departs = Math.max(after, delay + T.dur.pop + T.dur.hold);
-    fly.flights.send(chip(host, edge, e.score, e.bingo, delay, true), departs, () => fly.target(e.player), () => fly.landed(launch));
-    return { launch, departs };
+    const launch: Launch = { session, player: e.player, moveNumber: e.moveNumber, total };
+    const wait = delay + T.dur.pop + T.dur.hold;
+    fly.flights.send(chip(host, edge, e.score, e.bingo, delay, true), wait, () => fly.target(e.player), () => fly.landed(launch));
+    return launch;
   }
 
   /** The '+N' chip at the end of the word, popping after `delay` ms. `flight`: it only pops and stays (flight.ts takes it on). */
@@ -392,17 +388,13 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
     // Chips fly only while the switch is on, motion is not reduced, the page shows and no sheet covers the board.
     const flying =
       !!fly && canFly && s.prefs.scoreFlight && !reduced() && s.ui.sheet === null && document.visibilityState === 'visible';
-    // Catching up on several moves, only each player's newest word has a chip: the earlier ones share one group of tiles, so
-    // there is no word to rise from. Flights leave in the order played, a beat apart.
+    // Catching up on several moves, only the newest word has a chip: the board knows its squares, while the earlier words share
+    // one group of tiles. Their points count at once, or with the chip where it flies to the same plaque.
     const moves = events.filter((e) => e.t === 'move');
-    const newest = new Map(moves.map((e) => [e.player, e]));
     const launches: Launch[] = [];
-    let after = 0;
     for (const e of moves) {
-      const sent = v ? playMove(e, v.board, newest.get(e.player) === e ? flying : null, after) : null;
-      if (!sent) continue;
-      launches.push(sent.launch);
-      after = sent.departs + T.stagger.flight;
+      const launch = v && playMove(e, v.board, flying ? (v.scores[e.player] ?? 0) : null, e.moveNumber !== v.lastMove?.moveNumber);
+      if (launch) launches.push(launch);
     }
     const shown = new Set<number>();
     for (const i of ghosts.keys()) if (cells[i].key.startsWith('ghost|')) shown.add(i);
