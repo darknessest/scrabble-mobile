@@ -2,7 +2,7 @@ import type { AppState } from '../app/types';
 import { qrDataUrl } from '../net/qr';
 import { attr, h, icon, list, setIcon, show, text } from './dom';
 import { nameOf } from './format';
-import type { ScreenView } from './home';
+import { createArming, freshKey, REPLACE, unfinished, type ScreenView } from './home';
 import type { IconName } from './icons';
 import type { UiApp } from './index';
 import { once } from './motion';
@@ -29,6 +29,8 @@ interface Status {
   /** The other device has been found: the QR has done its work. */
   found?: boolean;
   offline?: boolean;
+  /** The code shown has been used up with its link: nobody may scan it any more. */
+  spent?: boolean;
 }
 
 const ACTIONS: Record<Action, { icon: IconName; label: string }> = {
@@ -42,8 +44,9 @@ const ACTIONS: Record<Action, { icon: IconName; label: string }> = {
  * Host: relay = QR of the join link + room code; manual (same Wi-Fi / offline) = offer QR, then scan or paste the reply.
  * Client: room code while connecting, or (manual) the reply QR for the host to scan. `changeCode`: leave, and correct the code.
  */
-export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: string) => void): ScreenView {
+export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: string) => void, say: (line: string) => void): ScreenView {
   const a = app.actions;
+  const arming = createArming(refresh, say);
   const canShare = typeof navigator.share === 'function';
 
   const img = h('img', { alt: '' });
@@ -52,7 +55,7 @@ export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: stri
   const qr = h('div', { class: 'qr', role: 'img' }, img, spin, found);
 
   // Same Wi-Fi: my phone (gold) and theirs, with an arrow the way the next code goes.
-  const phones = h('span', { class: 'phones', 'aria-hidden': 'true' }, icon('phone', 'ico mine'), h('span', { class: 'way' }, icon('arrow')), icon('phone'));
+  const phones = h('span', { class: 'phones', 'aria-hidden': 'true' }, icon('phone', 'ico mine'), h('span', { class: 'way' }, h('span', {}, icon('arrow'))), icon('phone'));
   // The room code: the host's copies the link, a guest's only shows it.
   const codeBtn = h('button', { class: 'tiles', onclick: () => copy() });
   const codeShow = h('span', { class: 'tiles', role: 'img' });
@@ -68,20 +71,22 @@ export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: stri
   const actLabel = h('span');
   let action: Action | null = null;
   const act = h('button', { onclick: () => run() }, actIcon, actLabel);
+  freshKey(act);
   const recode = () => changeCode(app.getState().pair.room ?? '');
   const recodeBtn = h('button', { class: 'ghostbtn', onclick: recode }, icon(ACTIONS.change.icon), ACTIONS.change.label);
   const acts = h('div', { class: 'acts' }, act, recodeBtn);
   function run(): void {
     if (action === 'retry') a.reconnect();
-    else if (action === 'host') a.host();
+    else if (action === 'host') arming.tap(act, unfinished(app.getState(), 'friend') ? REPLACE : null, () => a.host());
     else if (action === 'scan') scan();
     else if (action === 'change') recode();
   }
 
-  // Manual codes: the host takes the client's reply; a client that lost its link (or has no internet) takes the host's offer.
+  // Manual codes: the host takes the client's reply; a client that lost its link (or has no internet) takes the host's offer, or the
+  // room code the host may be showing instead.
   const wants = (text: string) => {
     const kind = a.accepts(text);
-    return app.getState().role === 'host' ? kind === 'answer' : kind === 'offer' || (kind === 'room' && app.getState().pair.method === 'relay');
+    return app.getState().role === 'host' ? kind === 'answer' : kind === 'offer' || kind === 'room';
   };
   const useCode = (text: string) => (app.getState().role === 'host' ? a.acceptAnswer(text) : a.join(text));
   /** A camera failure shows under the paste field, which opens for it. */
@@ -128,21 +133,24 @@ export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: stri
     refresh();
   }
 
-  const tabCode = h('button', { role: 'tab', onclick: () => a.setPairMethod('relay') }, icon('globe'), 'Code');
+  const tabCode = h('button', { onclick: () => a.setPairMethod('relay') }, icon('globe'), 'Code');
   const tabLan = h(
     'button',
-    { role: 'tab', 'aria-label': 'Same Wi-Fi, works offline', onclick: () => a.setPairMethod('manual') },
+    { 'aria-label': 'Same Wi-Fi, works offline', onclick: () => a.setPairMethod('manual') },
     icon('wifi'),
     'Same Wi-Fi'
   );
-  const tabs = h('div', { class: 'seg', role: 'tablist', 'aria-label': 'Connection type' }, tabCode, tabLan);
+  const tabs = h('div', { class: 'seg', role: 'group', 'aria-label': 'Connection type' }, tabCode, tabLan);
 
   const error = h('p', { class: 'err', role: 'alert' });
 
+  // A running game goes on from its board; only an invite is left behind.
+  const goBack = () => (app.getState().session?.started ? a.showTable() : a.leave());
+  const backBtn = h('button', { class: 'ib flat back', 'aria-label': 'Back', onclick: goBack }, icon('back'));
   const el = h(
     'main',
     { class: 'screen flow pair', 'aria-label': 'Pair' },
-    h('button', { class: 'ib flat back', 'aria-label': 'Back', onclick: () => a.leave() }, icon('back')),
+    backBtn,
     h('div', { class: 'col qrcol' }, qr, h('div', { class: 'side' }, code, status, acts, take, reply, error, tabs))
   );
 
@@ -256,7 +264,7 @@ export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: stri
       const host = nameOf(s, s.opponent);
       return { line: host === '?' ? "Code on the host's phone" : `New code on ${host}'s phone` };
     }
-    if (st === 'failed' || st === 'closed') return { line: detail ?? 'Not connected', dot: 'bad', action: 'retry' };
+    if (st === 'failed' || st === 'closed') return { line: detail ?? 'Not connected', dot: 'bad', action: 'retry', spent: true };
     if (s.role === 'client') return { line: 'Let the host scan this' };
     if (!p.offerCode && p.error) return { line: p.error, dot: 'bad', action: 'retry' };
     if (st === 'connecting') return { line: 'Connecting…', dot: 'ok', found: true };
@@ -291,7 +299,7 @@ export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: stri
     // ---- the code to show ----
     const needOffer = !isHost && manual && !p.offerCode;
     setQr(isHost ? (manual ? p.offerCode : p.joinUrl) : manual ? p.answerCode : null);
-    show(qr, isHost || (manual && !needOffer));
+    show(qr, !now.spent && (isHost || (manual && !needOffer)));
     attr(qr, 'aria-label', isHost ? (manual ? 'Pairing code: let the other phone scan it' : 'Invite QR code') : 'Reply code: let the host scan it');
     el.classList.toggle('lan', manual);
     el.classList.toggle('dimmed', !!now.offline);
@@ -323,7 +331,7 @@ export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: stri
     // The invite is the host's to give; a guest on the same Wi-Fi may still copy its reply across.
     const gives = isHost || (manual && !needOffer);
     show(sendBtn, gives && !manual && canShare);
-    show(copyBtn, gives && (manual || !canShare));
+    show(copyBtn, gives && !now.spent && (manual || !canShare));
     copyBtn.classList.toggle('later', !invite());
     attr(copyBtn, 'aria-label', manual ? 'Copy code' : 'Copy invite link');
     if (copyWatch) {
@@ -341,9 +349,11 @@ export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: stri
     show(acts, !!action);
     show(recodeBtn, !!now.recode);
     if (action) {
-      attr(act, 'class', `${action === 'host' ? 'bigbtn' : 'ghostbtn'}${now.later ? ' later' : ''}`);
+      const asking = action === 'host' && arming.is(act);
+      attr(act, 'class', `${action === 'host' ? 'bigbtn' : 'ghostbtn'}${now.later ? ' later' : ''}${asking ? ' armed' : ''}`);
       setIcon(actIcon, ACTIONS[action].icon);
-      text(actLabel, ACTIONS[action].label);
+      text(actLabel, asking ? 'New game?' : ACTIONS[action].label);
+      attr(act, 'aria-label', asking ? REPLACE : null);
     }
 
     // Taking a code: the host's reply step, a guest without an offer, and a guest without internet (its Scan is the action).
@@ -358,8 +368,8 @@ export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: stri
     attr(replyInput, 'placeholder', isHost ? 'Paste reply' : 'Paste code');
 
     show(tabs, isHost);
-    attr(tabCode, 'aria-selected', String(!manual));
-    attr(tabLan, 'aria-selected', String(manual));
+    attr(tabCode, 'aria-pressed', String(!manual));
+    attr(tabLan, 'aria-pressed', String(manual));
     tabCode.disabled = manual && !p.relayAvailable;
     // Without internet the other way still works: its tab asks for attention once, and never switches by itself.
     if (now.offline && !wasOffline && isHost) once(tabLan, 'ask', 1200, 'tabAsk');
@@ -371,5 +381,5 @@ export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: stri
     show(error, !!err);
   }
 
-  return { el, update };
+  return { el, update, entry: () => (codeBtn.closest('[hidden]') ? backBtn : codeBtn) };
 }

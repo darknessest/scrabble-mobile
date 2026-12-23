@@ -91,6 +91,11 @@ export function createScanner(haptics: () => boolean, onToggle: () => void): Sca
     }
   }
 
+  // Nobody is aiming it any more.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') close();
+  });
+
   return {
     el,
     open: (accept, onCode, onFail) => void open(accept, onCode, onFail),

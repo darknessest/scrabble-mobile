@@ -1,5 +1,5 @@
 import type { AppState } from '../app/types';
-import { attr, h, icon } from './dom';
+import { attr, focusOn, h, icon } from './dom';
 
 const SHOWN = 3;
 /** Removal fallback for a leaving toast (its exit is 160 ms; animationend never fires while hidden or without animations). */
@@ -8,6 +8,9 @@ const OUT_MS = 250;
 /** Free felt above the names (px) that is enough for a toast to float there instead of over the board. */
 const FELT = 48;
 const FELT_TOP = 10;
+/** Over the board: this share of its side from the edge, and this much (px) further in must be free of my tiles. */
+const INSET = 0.03;
+const CLEAR = 48;
 
 /** Where the toasts of a running game may go: the board's box, and the top of the names (GameScreen.namesTop). */
 export interface GameArea {
@@ -24,7 +27,7 @@ export interface ToastsView {
 /**
  * The newest few toasts, keyed by id so a toast is never re-created (or re-animated). Tap one to dismiss it. They live in the root
  * for good and are placed by hand: at the top of the screen, except over a game without free felt above the names. There they
- * float just inside the board's top edge and let every tap through to it.
+ * float just inside the board's top edge (the bottom one while my own tiles lie at the top) and let every tap through to it.
  */
 export function createToasts(onDismiss: (id: number) => void): ToastsView {
   const el = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' });
@@ -35,8 +38,15 @@ export function createToasts(onDismiss: (id: number) => void): ToastsView {
     if (node && !node.classList.contains('out')) onDismiss(Number(node.dataset.id));
   });
 
+  /** What had the focus before a toast took it: it goes back there with the toast. */
+  let before: EventTarget | null = null;
+  el.addEventListener('focusin', (e) => {
+    if (!(e.relatedTarget instanceof Node && el.contains(e.relatedTarget))) before = e.relatedTarget;
+  });
+
   /** Fades a toast out, then removes it. It stays in the DOM meanwhile, outside the ordering below. */
   function leave(node: HTMLElement): void {
+    if (node === document.activeElement && before instanceof HTMLElement && before.isConnected) focusOn(before);
     node.classList.add('out');
     attr(node, 'aria-hidden', 'true');
     attr(node, 'tabindex', '-1');
@@ -58,7 +68,13 @@ export function createToasts(onDismiss: (id: number) => void): ToastsView {
     el.style.top = area ? `calc(var(--st) + ${FELT_TOP}px)` : '';
     const inset = area ? parseFloat(getComputedStyle(el).top) - FELT_TOP : 0;
     const box = area && area.namesTop() - inset < FELT ? area.board.getBoundingClientRect() : null;
-    if (box) el.style.top = `${box.top + box.height * 0.03}px`;
+    el.style.bottom = '';
+    if (area && box) {
+      const top = box.top + box.height * INSET;
+      const mine = [...area.board.querySelectorAll('.tile.pend')].some((t) => t.getBoundingClientRect().top < top + CLEAR);
+      el.style.top = mine ? 'auto' : `${top}px`;
+      if (mine) el.style.bottom = `${innerHeight - box.bottom + box.height * INSET}px`;
+    }
     el.style.left = box ? `${box.left + box.width / 2}px` : '';
     el.style.maxWidth = box ? `${box.width * 0.92}px` : '';
     el.classList.toggle('over', !!box);

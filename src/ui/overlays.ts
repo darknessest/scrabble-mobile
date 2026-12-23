@@ -264,7 +264,8 @@ export function createReady(a: AppActions): OverlayView & { tick(s: AppState, no
 
       const connected = s.link.status === 'connected';
       p1.el.classList.toggle('away', !connected);
-      show(invite, host && !connected);
+      // On the same Wi-Fi the code went with its link: the big button makes a new one.
+      show(invite, host && !connected && s.pair.method === 'relay');
       const ready = !!(s.me && session.ready[s.me]);
       // The link has given up (my seat was taken from another device, the connection failed): say why, and offer a new one.
       const broken = !connected && !s.gone && linkOver(s);
@@ -417,7 +418,8 @@ export function createGameOver(a: AppActions): OverlayView & {
     // Waiting looks as it does on the dock: the hourglass and the name.
     const waiting = { label: friend, icon: 'hour', aria: `Waiting for ${friend}` } as const;
     if (away) {
-      if (s.gone) face = { label: `${friend} left` };
+      // The name may be long, and the unlink mark stands beside it anyway.
+      if (s.gone) face = { label: 'Left', icon: 'unlink', aria: `${friend} left` };
       else if (linkOver(s)) face = { ...relink(s), run: () => a.reconnect() };
       else face = s.link.status === 'waiting' ? waiting : { label: 'Reconnecting…' };
     } else if (d?.dict.state === 'error') face = { label: 'Retry', icon: 'again', run: () => a.downloadDict(d.key) };
@@ -468,7 +470,7 @@ export function createGameOver(a: AppActions): OverlayView & {
       // The crown is for whoever won, or for a new best; over a lost game it sits above the friend's score instead.
       show(crown, won || !!record || stands !== null);
       setIcon(mark, stands === null ? 'crown' : 'star');
-      text(reason, stands === null ? END_REASON[end.reason] : `Best ${num(stands)}`);
+      text(reason, record ? 'New best' : stands === null ? END_REASON[end.reason] : `Best ${num(stands)}`);
       const verdict = solo ? (record ? 'New best' : stands === null ? '' : `Best ${num(stands)}`) : draw ? 'Draw' : won ? 'You won' : `${nameOf(s, end.winners[0] ?? null)} won`;
       attr(
         section,

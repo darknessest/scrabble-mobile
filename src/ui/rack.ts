@@ -54,6 +54,8 @@ const RAISED = 18;
 const NEAR = 6;
 /** A tile let go this far (px) below the rack still lands in it: a thumb sorting tiles sinks as it moves sideways. */
 const BELOW = 48;
+/** The tiles that stay close up this long (ms) after the last swapped one began to sink, so no two lie on each other. */
+const CLOSE_UP = 130;
 /** One-shot classes that update() keeps when it rewrites a slot's class. */
 const FX = ['rise', 'hop'];
 
@@ -214,8 +216,11 @@ export function createRack(onTap: (tileId: string) => void, layer: HTMLElement):
       }
     }
 
+    let closeUp = 0;
     if (!reduced() && ev.some((e) => e.t === 'exchange' && e.by === 'me')) {
-      sink([...slots].filter(([id, sl]) => !byId.has(id) && sl.btn.classList.contains('x')).map(([, sl]) => sl.btn));
+      const swapped = [...slots].filter(([id, sl]) => !byId.has(id) && sl.btn.classList.contains('x')).map(([, sl]) => sl.btn);
+      sink(swapped);
+      closeUp = CLOSE_UP + (swapped.length - 1) * T.stagger.recall;
     }
     // The tile under the keyboard's focus goes to the board, or away with my word: the focus stays on the rack.
     const at = dom.findIndex((b) => b === document.activeElement);
@@ -253,7 +258,7 @@ export function createRack(onTap: (tileId: string) => void, layer: HTMLElement):
       close();
       void el.offsetWidth;
     }
-    if (before) anims.push(...flip(before, { duration: T.dur.flip, jitter }));
+    if (before) anims.push(...flip(before, { duration: T.dur.flip, delay: closeUp, jitter }));
     el.classList.remove('still');
     if (at >= 0 && (!dom[at].isConnected || dom[at].matches(':disabled'))) {
       const rest = children().filter((b) => !b.matches(':disabled'));

@@ -103,9 +103,9 @@ export function measure(nodes: Iterable<HTMLElement>): Map<HTMLElement, DOMRect>
 
 /**
  * FLIP: each node in `before` that moved glides from its old position to its new one (individual `translate`, so the node's own
- * transform keeps working). `jitter` adds up to that many ms of random delay per node.
+ * transform keeps working). `delay` (ms) holds them all where they were; `jitter` adds up to that much more at random per node.
  */
-export function flip(before: Map<HTMLElement, DOMRect>, opts: { duration?: number; jitter?: number } = {}): Animation[] {
+export function flip(before: Map<HTMLElement, DOMRect>, opts: { duration?: number; delay?: number; jitter?: number } = {}): Animation[] {
   if (reduced()) return [];
   const out: Animation[] = [];
   for (const [node, was] of before) {
@@ -116,7 +116,7 @@ export function flip(before: Map<HTMLElement, DOMRect>, opts: { duration?: numbe
     if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
     const anim = animate(node, [{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], {
       duration: opts.duration ?? T.dur.flip,
-      delay: opts.jitter ? Math.random() * opts.jitter : 0,
+      delay: (opts.delay ?? 0) + Math.random() * (opts.jitter ?? 0),
       easing: EASE_OUT,
       fill: 'backwards'
     });

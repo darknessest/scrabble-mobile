@@ -13,12 +13,16 @@ export interface CursorHooks {
   state(): AppState;
   board: BoardView;
   rack: HTMLElement;
+  /** Its buttons take the cursor away as they act, not as they are pressed: another finger may still be typing the last letter. */
+  dock(): HTMLElement;
   /** Whether something covers the table, so that neither taps nor keys are meant for it. */
   covered(): boolean;
   /** Places a rack tile; false when it was refused, or when a blank asks for its letter first. */
   put(tileId: string, x: number, y: number, letter?: string): boolean;
   takeBack(x: number, y: number): void;
   play(): void;
+  /** A letter was typed that I do not hold. */
+  missing(letter: string): void;
 }
 
 export interface TypingCursor {
@@ -29,27 +33,36 @@ export interface TypingCursor {
   place(tileId: string): void;
   /** Takes the cursor away; false when there was none. */
   clear(): boolean;
-  /** After every render: a new turn, a sheet or the end takes it away, and a blank that got its letter moves it on. */
+  /**
+   * After every render: a sheet, the end or a new game takes it away, and so does a new turn, unless the word being typed has
+   * outlived it (a plan made while the friend was playing). A blank that got its letter moves it on.
+   */
   update(s: AppState): void;
 }
 
-export function createCursor({ state, board, rack, covered, put, takeBack, play }: CursorHooks): TypingCursor {
+export function createCursor({ state, board, rack, dock, covered, put, takeBack, play, missing }: CursorHooks): TypingCursor {
   let at: Cursor | null = null;
-  /** The turn the cursor was set in. */
-  let turn = '';
+  /** The game and the turn the cursor stands in, and how many tiles I had down when it was last looked at. */
+  let game = '';
+  let turn = -1;
+  let laid = 0;
   /** A blank on the cursor's square is waiting for its letter. */
   let asking = false;
   /** The last letter filled the row: the cursor has run off the board, and which way it ran. Enter still plays. */
   let ran: boolean | null = null;
 
-  const turnOf = (s: AppState) => `${s.view?.sessionId}:${s.view?.moveNumber}`;
   const ready = ({ view: v, local, session }: AppState) => !!v && !v.ended && !!session?.started && !local.exchange.active && !local.awaitingHost;
 
+  function note(s: AppState): void {
+    game = s.view?.sessionId ?? '';
+    turn = s.view?.moveNumber ?? -1;
+    laid = s.local.placements.length;
+  }
   function set(c: Cursor | null): void {
     at = c;
     ran = null;
     asking = false;
-    turn = turnOf(state());
+    note(state());
     board.setCursor(c);
   }
   function clear(): boolean {
@@ -106,7 +119,10 @@ export function createCursor({ state, board, rack, covered, put, takeBack, play 
     if (!c) return;
     set(c);
     if (tile) place(tile.id, tile.blank ? letter : undefined);
-    else board.deny();
+    else {
+      board.deny();
+      missing(letter);
+    }
   }
 
   document.addEventListener('keydown', (e) => {
@@ -152,10 +168,10 @@ export function createCursor({ state, board, rack, covered, put, takeBack, play 
     }
   });
 
-  // A press anywhere but on the board and the rack is about something else.
+  // A press anywhere but on the table is about something else.
   document.addEventListener('pointerdown', (e) => {
-    if (!at || covered() || !(e.target instanceof Node) || board.zone.contains(e.target) || rack.contains(e.target)) return;
-    clear();
+    const { target } = e;
+    if (at && !covered() && target instanceof Node && ![board.zone, rack, dock()].some((el) => el.contains(target))) clear();
   });
 
   return {
@@ -166,7 +182,11 @@ export function createCursor({ state, board, rack, covered, put, takeBack, play 
     update(s) {
       if (!at && ran === null) return;
       const covering = s.ui.sheet !== null && s.ui.sheet !== 'blank';
-      if (covering || !ready(s) || turn !== turnOf(s)) clear();
+      // Fewer tiles after a turn's change: they were played, or the plan came home.
+      const outlived = game === s.view?.sessionId && s.local.placements.length >= laid && (!at || s.view.board[at.y][at.x] === null);
+      const over = (turn !== s.view?.moveNumber || game !== s.view.sessionId) && !outlived;
+      note(s);
+      if (covering || !ready(s) || over) clear();
       else if (asking && at && !s.ui.blankFor) {
         asking = false;
         if (!empty(s, at.x, at.y)) moveOn(at);

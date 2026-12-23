@@ -65,12 +65,16 @@ the exports listed below.
   the previous app parks its `last-session` record in `kv` and its downloaded dictionaries as `legacy:{key}` in `dicts`; if
   carrying the dictionaries aborts the upgrade, it retries without them. `dict/dictionary.ts` converts a parked dictionary on
   first read.
-- `storage/persist.ts`: `Snapshot { schema: 4, savedAt, role, me, session, game | null, view | null, room | null, turnMsLeft }`,
-  kept under three keys that never replace each other: `snapshot:solo`, `snapshot:friend` (a started two-player game, host or
-  client) and `snapshot:invite` (a host game nobody has played on; it is deleted when that game starts). `slotOf` names the slot of
-  a session (null for a client before the start: its room is in the URL). `saveSnapshot`, `loadSnapshots`, `clearSnapshot(slot)`.
-  Loading moves the single `snapshot` of earlier versions, and the previous app's `last-session` record, to their slot in the
-  same transaction; a newer save in the slot wins.
+- `storage/persist.ts`: `Snapshot { schema: 4, savedAt, role, me, session, game | null, view | null, room | null, turnMsLeft,
+  placements?, rackOrder?, page?, since? }` (the optional fields came later; older builds ignore them), kept under three keys that
+  never replace each other: `snapshot:solo`, `snapshot:friend` (a started two-player game, host or client) and `snapshot:invite` (a
+  host game nobody has played on; it is deleted when that game starts). `slotOf` names the slot of a session (null for a client
+  before the start: its room is in the URL). `saveSnapshot(snapshot, giveWay)`, `loadSnapshots`, `clearSnapshot(slot)`. A turn just
+  played is written without reading first (the page may be closing). Every other save (`giveWay`: on hide, on leaving, tiles laid
+  down) reads the slot in the same transaction and leaves a newer one alone: the same session at a higher `rev`, another one taken
+  up later (`since`) by another `page`, or, for a guest's copy, the host's whole game. Loading moves the single `snapshot` of
+  earlier versions, and the previous app's `last-session` record, to their slot in the same transaction; a newer save in the slot
+  wins.
 - `platform/sw.ts` + `public/sw.js` (generated precache list via a Vite plugin): `registerServiceWorker(onUpdateReady)`, `applyUpdate()`.
   The whole build, including the worker chunk, is precached on first load. The shell is cache-first. A new version waits until the
   user applies it (there is no unregister-and-reload button); the tab that applies it reloads. The newest previous build's cache
@@ -136,18 +140,24 @@ the exports listed below.
   geometry and rack errors stay local. Tiles placed while waiting stay through the other player's turn unless one of their
   squares was taken.
 - Saved games: `state.saved` offers the solo game (once a turn was played) and the one with a friend on Home. A finished game
-  with a friend stays for 30 minutes, for its results and the rematch. An invite younger than that is reopened at boot on the
-  pair screen with the same room; leaving it drops it. `?go=solo` and `?go=host` (the manifest's shortcuts) are read once in
-  `main.ts` and never replace a game.
+  with a friend stays for 30 minutes, for its results and the rematch. An invite younger than that (and than the last game with a
+  friend) is reopened at boot on the pair screen with the same room; leaving it drops it. `?go=solo` and `?go=host` (the manifest's
+  shortcuts) are read once in `main.ts` and never replace a game. Resume reads the slot afresh, since another tab may be further. A
+  new game asked for before the saves have been read waits for them (`onceLoaded`, at most 1 s), and Home then asks as usual.
+- A link or code of a room this device already has a place in is no new join: the host's own room only drops the hash; the saved
+  invite or game of that room is restored (at boot once the saves are read, over the newcomer's join that started at once).
+- A host session keeps its room whatever happens to the internet: `openHostLink('relay')` falls back to the same-Wi-Fi codes only
+  when there is no room yet. Without internet, Retry opens the pair screen, which offers the other way; `showTable` leads back.
 - The turn clock runs or is held in one place (`clockHeld` in the store). `clock.heldMs` is the time left while it is held: two
   players, while the other one is away; solo, until the dictionary is in memory, while the page is hidden, and after a turn nobody
   touched ran out. The host draws the starter at Go; a rematch starts with the other player. A `bye` sets `state.gone`, clears the
   Ready marks before the start and takes the host back to the invite; its toast is dropped at the next `connected`.
-- The buzzer (`playAtBuzzer`, from the store's ticker, which runs every 100 ms in the last second of my own turn): with 400 ms
-  left, placements that are `evaluation.ok` and not `unchecked` go through `actions.play()`, on the device whose turn it is. Solo
-  and host act at once, also when a sleeping page's ticker comes too late; a client sends its ordinary intent. The same
-  placements are tried once, so a word the host refuses is not sent again. The host waits up to 1 s past the deadline while it
-  holds a draft of the guest's (`LATE_MS`), since the guest's clock runs behind by the latency. Nothing is new on the wire.
+- The buzzer (`playAtBuzzer`, from the store's ticker, which sleeps until the last second of a turn, 5 s at a time at most, and
+  then runs every 100 ms): with 400 ms left, placements that are `evaluation.ok` and not `unchecked` go through `actions.play()`,
+  on the device whose turn it is. Solo and host act at once, also when a sleeping page's ticker comes too late; a client sends its
+  ordinary intent. The same placements are tried once, so a word the host refuses is not sent again. The host waits up to 1 s past
+  the deadline while it holds a draft of the guest's (`LATE_MS`), since the guest's clock runs behind by the latency. Nothing is
+  new on the wire.
 - `actions.setSessionSettings(patch)`: only the authority changes the rules, and only before the countdown (the host in the lobby)
   or after the game ends (host or solo). Before the start a new tile set deals a new bag and every change clears both Ready flags;
   after the end the next game is built from the new rules and the other player agrees again through Rematch. The host's own Ready
@@ -165,12 +175,14 @@ the exports listed below.
   stages over the game, the Menu, the blank picker and the unseen tiles (`ui/sheets.ts`) are sheets, the camera is `ui/scanner.ts`,
   the code field `ui/codefield.ts`. What lies under something else is `inert`. Leaving elements play their exit first
   (`leaving()` in `ui/dom.ts`), which also makes iOS read the bar colours again (`retint()`).
-- The table (`ui/game.ts`): `board.ts`, `rack.ts`, `drag.ts` (drags, and taps on release for touch), `cursor.ts` (the typing
-  cursor: view-only state; tiles go down through the same store actions as a tap). A lost link has no overlay: the big button and
-  the friend's plaque say it after 1.5 s (`relink` and `linkOver` in `ui/format.ts` hold what the way back is called).
+- The table (`ui/game.ts`): `board.ts`, `rack.ts`, `drag.ts` (drags, and taps on release for touch, the dock's buttons included
+  when two fingers overlap), `cursor.ts` (the typing cursor: view-only state; tiles go down through the same store actions as a
+  tap). A lost link has no overlay: the big button and the friend's plaque say it after 1.5 s (`relink` and `linkOver` in
+  `ui/format.ts` hold what the way back is called).
 - History: one entry of ours lies over the plain one while anything but Home is open, so Back closes the top layer, leaves pairing
-  or the lobby, or opens the Menu over a game. Our entries carry marks (`scrabbleOverlay`, and `scrabbleRest` on the plain one), so an
-  arrival without a mark is a link. The rules are in the comment block at the top of `mountUi`.
+  (or returns from it to a running game) or the lobby, or opens the Menu over a game. Our entries carry marks (`scrabbleOverlay`,
+  and `scrabbleRest` on the plain one), so an arrival without a mark is a link. The rules are in the comment block at the top of
+  `mountUi`.
 - Clocks: `frame()` in `ui/index.ts` draws them, once a second, or with every frame during the ready countdown; the store's own
   ticker only ends turns and countdowns.
 - Styles, in load order: `style.css` (theme, shared controls, the game screen's layouts), `flow.css` (overlays, sheets, Home, Join,

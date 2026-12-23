@@ -24,11 +24,6 @@ function takeLaunch(): 'solo' | 'host' | null {
   return go === 'solo' || go === 'host' ? go : null;
 }
 
-// The startup join below passes through endSession's showRoom(null) and back to the same URL, which would drop a sheet's
-// history marker from the entry a reload restored; it is put back so mountUi can adopt that entry (see ui/index.ts).
-const bootHref = location.href;
-const bootState: unknown = history.state;
-
 const app = createApp({
   version: __APP_VERSION__,
   dict: {
@@ -103,7 +98,5 @@ addEventListener('hashchange', (e) => {
   const room = roomFromLocation();
   if (room) app.actions.join(room);
 });
-
-if (bootState !== null && history.state === null && location.href === bootHref) history.replaceState(bootState, '', bootHref);
 
 mountUi(document.getElementById('app')!, app);

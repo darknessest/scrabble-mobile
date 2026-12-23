@@ -49,7 +49,7 @@
 /* ---- dock ---- */
 .dock .ib.on { background: rgba(232, 184, 61, 0.2); color: var(--gold-hi); }
 /* Exchange with a short bag: looks off, still answers a tap with the reason. */
-.pop button[aria-disabled='true'] { opacity: 0.36; }
+.more > .pop button[aria-disabled='true'] { opacity: 0.36; }
 /* The big button while the link to the friend is being mended, and while the dictionary comes in (a bar along its bottom edge). */
 .play .spin { flex: none; width: 18px; height: 18px; border-width: 2.5px; }
 .play.load { position: relative; overflow: hidden; }
@@ -73,6 +73,9 @@
   .dock > .play:not([aria-disabled='true']):not(.off):not(.bad) .ico { display: none; }
   .dock > .play:not([aria-disabled='true']):not(.off):not(.bad) > span:not(.pts) { white-space: normal; text-align: center; line-height: 1.1; }
   .dock .play.armed { padding: 0 4px; font-size: 13px; }
+  /* Waiting: as much of the friend's name as fits. The grey look says the rest; a spinner while they are away stays. */
+  .dock > .play[aria-disabled='true']:not(.two) { padding: 0 4px; font-size: 13px; }
+  .dock > .play[aria-disabled='true'] .ico { display: none; }
   .dock .play.armed::after { bottom: 5px; }
 }
 /* The big button does something else now, so its label fades in (exchange mode: its width just changes). */

@@ -49,6 +49,11 @@
   .rules.paper:not(.ro) .rc:not(.lock):hover { background: rgba(42, 29, 16, 0.12); }
 }
 
+/* The results lie over the board alone: the scoreboard, the list, the rack and the dock step back while they are open. */
+.game > :is(.hud, .hist, .rack, .dock) { transition: opacity 200ms ease-out; }
+.game.behind > :is(.hud, .hist, .rack, .dock) { opacity: 0; }
+.game.behind .play.calling::after { animation: none; }
+
 /* ---------- Ready gate ---------- */
 /* index.ts puts .gated on the game screen while the gate covers it: the scoreboard behind has nothing to say yet. It keeps its
    box, so the board does not move when it returns. */
@@ -56,7 +61,7 @@
 /* Avatar 48 + name 44 + check 16 + gaps: the column keeps its height while the check is hidden, so a Ready mark shifts nothing. */
 .gp { gap: 2px; min-height: 112px; }
 .gp .nm {
-  display: block; width: min(140px, calc((100vw - 188px) / 2)); height: 44px; line-height: 44px; text-align: center; font-size: 16px; font-weight: 700;
+  display: block; width: min(176px, calc((100vw - 188px) / 2)); height: 44px; line-height: 44px; text-align: center; font-size: 16px; font-weight: 700;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 /* My own name is a borderless field: tap it to edit in place. */
@@ -112,8 +117,8 @@
 .fn { grid-row: 2; position: relative; max-width: 100%; }
 .fn > span:first-child { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fp.win .fn { color: var(--gold-hi); }
-/* Beside the name, not in its line: it stays centred over the score when a mark comes or goes. */
-.mk { position: absolute; left: calc(100% + 5px); top: 50%; translate: 0 -50%; display: flex; gap: 3px; }
+/* Beside the name, on its inner side, where there is room; not in its line: it stays centred when a mark comes or goes. */
+.mk { position: absolute; right: calc(100% + 5px); top: 50%; translate: 0 -50%; display: flex; gap: 3px; }
 .mk .ok { color: #3dbe74; }
 .mk .ok.pop { animation: okpop 200ms var(--ease-out) both; }
 .mk .lost { color: var(--bad-soft); }
@@ -130,7 +135,7 @@
 .bw.bingo b { color: inherit; }
 .time { display: flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
 /* The big button takes what Board leaves, so neither moves when its words change. */
-.acts { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; width: min(100%, 330px); }
+.stage .acts { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; width: min(100%, 330px); }
 @media (max-height: 500px) {
   .fp > .crn { width: 20px; height: 20px; }
   .fn, .fp small, .bw { font-size: 13px; }

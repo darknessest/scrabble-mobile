@@ -53,7 +53,8 @@ export function ensureDict(key: DictKey, onProgress?: DictProgress): Promise<Loa
   const ready = inMemory.get(key);
   if (ready) return Promise.resolve(ready);
   return shared(key, async () => {
-    const stored = await loadWordArray(key);
+    // Storage may be blocked altogether: the list is then downloaded for this page alone.
+    const stored = await loadWordArray(key).catch(() => null);
     return stored ? new Set(stored) : download(key, onProgress);
   });
 }

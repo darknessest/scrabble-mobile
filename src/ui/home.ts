@@ -19,13 +19,15 @@ const KINDS: SavedKind[] = ['solo', 'friend'];
 export interface ScreenView {
   el: HTMLElement;
   update(s: AppState): void;
+  /** Where a keyboard goes on when the screen has opened. */
+  entry(): HTMLElement;
 }
 
 /**
  * Buttons that would lose a saved game ask once, in place: the first tap arms, a second one confirms, any other tap or key, or
  * ARM_MS, disarms. One button at a time; `refresh` redraws after each change.
  */
-function createArming(refresh: () => void) {
+export function createArming(refresh: () => void, say: (line: string) => void) {
   let armed: { btn: HTMLElement; at: number; timer: number } | null = null;
   function disarm(): void {
     if (!armed) return;
@@ -40,13 +42,14 @@ function createArming(refresh: () => void) {
   document.addEventListener('keydown', elsewhere, true);
   return {
     is: (btn: HTMLElement) => armed?.btn === btn,
-    /** `ask`: whether there is anything to lose; without it the first tap runs. */
-    tap(btn: HTMLElement, ask: boolean, run: () => void): void {
+    /** `ask`: what a second tap does, read out as the question appears; null when nothing would be lost: the first tap runs. */
+    tap(btn: HTMLElement, ask: string | null, run: () => void): void {
       if (armed?.btn === btn) {
         if (performance.now() - armed.at < ARM_GUARD) return;
       } else if (ask) {
         disarm();
         armed = { btn, at: performance.now(), timer: window.setTimeout(disarm, ARM_MS) };
+        say(ask);
         return refresh();
       }
       disarm();
@@ -54,20 +57,24 @@ function createArming(refresh: () => void) {
     }
   };
 }
+/** What an armed button says of its second tap, as its name and out loud. */
+export const REPLACE = 'New game? Press again to replace the saved one';
+const REMOVE = 'Remove? Press again to delete the saved game';
+/** A game that would be lost: turns were played and it is not over. */
+export const unfinished = (s: AppState, kind: SavedKind): boolean => {
+  const g = s.saved[kind];
+  return !!g && g.moves > 0 && !g.ended;
+};
 /** A held Enter repeats the button's click: only a fresh key press may arm or confirm. */
-const freshKey = (btn: HTMLElement) =>
+export const freshKey = (btn: HTMLElement) =>
   btn.addEventListener('keydown', (e) => {
     if (e.repeat && e.key === 'Enter') e.preventDefault();
   });
 
-export function createHome(app: UiApp, openJoin: () => void): ScreenView {
+export function createHome(app: UiApp, openJoin: () => void, say: (line: string) => void): ScreenView {
   const a = app.actions;
-  const arming = createArming(() => update(app.getState()));
-  /** A game that would be lost: turns were played and it is not over. */
-  const unfinished = (kind: SavedKind) => {
-    const g = app.getState().saved[kind];
-    return !!g && g.moves > 0 && !g.ended;
-  };
+  const arming = createArming(() => update(app.getState()), say);
+  const lose = (kind: SavedKind, question: string) => (unfinished(app.getState(), kind) ? question : null);
 
   // resume strips: the solo game, then the one with a friend
   let removed = false;
@@ -84,7 +91,7 @@ export function createHome(app: UiApp, openJoin: () => void): ScreenView {
     const go = h('button', { class: 'go', onclick: () => a.resume(kind) }, h('span', { class: 'gb' }, face), h('span', {}, title, summary));
     const x = icon('x');
     const ask = h('span', {}, 'Remove?');
-    const rm = h('button', { class: 'ib flat rm', onclick: () => arming.tap(rm, unfinished(kind), () => remove(kind)) }, x, ask);
+    const rm = h('button', { class: 'ib flat rm', onclick: () => arming.tap(rm, lose(kind, REMOVE), () => remove(kind)) }, x, ask);
     freshKey(rm);
     return { kind, face, title, summary, go, rm, x, ask, el: h('div', { class: 'resume', hidden: true }, go, rm) };
   };
@@ -110,7 +117,7 @@ export function createHome(app: UiApp, openJoin: () => void): ScreenView {
 
   // The tile sets. One whose dictionary is missing has a red ring; tapping it once it is chosen downloads it.
   const langButton = (language: Language, caption: string, label: string) => {
-    const el = h('button', { role: 'radio', onclick: () => pickLang(language) }, caption);
+    const el = h('button', { onclick: () => pickLang(language) }, caption);
     return { el, language, label };
   };
   const langs = [langButton('en', 'EN', 'English'), langButton('ru', 'RU', 'Russian')];
@@ -125,15 +132,15 @@ export function createHome(app: UiApp, openJoin: () => void): ScreenView {
   }
   const dictBar = h('span', { class: 'bar' });
   const dictProgress = h('div', { class: 'progress', 'aria-hidden': 'true' }, dictBar);
-  const lang = h('span', { class: 'lang', role: 'radiogroup', 'aria-label': 'Tile set' }, ...langs.map((l) => l.el));
+  const lang = h('span', { class: 'lang', role: 'group', 'aria-label': 'Tile set' }, ...langs.map((l) => l.el));
 
   // the modes: three tiles on a ledge
   const mode = (iconName: 'user' | 'host' | 'scan', caption: string, onclick: () => void) => {
     const label = h('span', {}, caption);
     return { el: h('button', { class: 'mode', onclick }, icon(iconName), label), caption, label };
   };
-  const solo = mode('user', 'Solo', () => arming.tap(solo.el, unfinished('solo'), () => a.startSolo()));
-  const host = mode('host', 'Host', () => arming.tap(host.el, unfinished('friend'), () => a.host()));
+  const solo = mode('user', 'Solo', () => arming.tap(solo.el, lose('solo', REPLACE), () => a.startSolo()));
+  const host = mode('host', 'Host', () => arming.tap(host.el, lose('friend', REPLACE), () => a.host()));
   const join = mode('scan', 'Join', openJoin);
   freshKey(solo.el);
   freshKey(host.el);
@@ -155,6 +162,12 @@ export function createHome(app: UiApp, openJoin: () => void): ScreenView {
   const menu = h('button', { class: 'ib flat corner', onclick: () => a.openSheet('menu') }, icon('menu'));
   const col = h('div', { class: 'col' }, resumes, h('div', { class: 'who' }, ava, name, h('div', { class: 'langwrap' }, lang, dictProgress)), modes, rules.el);
   const el = h('main', { class: 'screen flow home', 'aria-label': 'Home' }, menu, col);
+  /** The button that opened what lay over Home last; the focus comes back to it. */
+  let used: HTMLElement = solo.el;
+  col.addEventListener('click', (e) => {
+    const btn = e.target instanceof Element ? e.target.closest('button') : null;
+    if (btn && (modes.contains(btn) || btn.matches('.go'))) used = btn;
+  });
 
   function updateStrips(s: AppState): void {
     const shown = strips.filter((r) => s.saved[r.kind]);
@@ -171,12 +184,12 @@ export function createHome(app: UiApp, openJoin: () => void): ScreenView {
       setIcon(r.face, g.ended ? 'crown' : r.kind === 'solo' ? 'user' : 'users');
       text(r.title, g.ended ? 'Results' : 'Resume');
       text(r.summary, g.summary);
-      attr(r.go, 'aria-label', `${g.ended ? 'Results' : 'Resume'}, ${r.kind === 'solo' ? 'solo' : 'with a friend'}. ${g.summary}`);
+      attr(r.go, 'aria-label', `${g.ended ? 'Results' : 'Resume'}, ${r.kind === 'solo' ? 'solo' : 'with a friend'}. ${g.spoken}`);
       const asking = arming.is(r.rm);
       r.rm.classList.toggle('armed', asking);
       show(r.x, !asking);
       show(r.ask, asking);
-      attr(r.rm, 'aria-label', 'Remove saved game');
+      attr(r.rm, 'aria-label', asking ? REMOVE : 'Remove saved game');
     }
     if (before) flip(before);
   }
@@ -186,7 +199,7 @@ export function createHome(app: UiApp, openJoin: () => void): ScreenView {
       const asking = arming.is(m.el);
       m.el.classList.toggle('armed', asking);
       text(m.label, asking ? 'New game?' : m.caption);
-      attr(m.el, 'aria-label', asking ? 'Start a new game and replace the saved one' : null);
+      attr(m.el, 'aria-label', asking ? REPLACE : null);
     }
     const p = s.prefs;
     const top = s.best[`${dictKeyFor(p.language, p.ruVariant)}:${p.minWordLength}`];
@@ -208,7 +221,7 @@ export function createHome(app: UiApp, openJoin: () => void): ScreenView {
     for (const l of langs) {
       const chosen = p.language === l.language;
       const lacks = lacksDict(s, l.language);
-      attr(l.el, 'aria-checked', String(chosen));
+      attr(l.el, 'aria-pressed', String(chosen));
       l.el.classList.toggle('derr', lacks);
       attr(l.el, 'aria-label', lacks ? `${l.label}, dictionary missing${chosen ? '. Tap to download' : ''}` : l.label);
     }
@@ -219,7 +232,7 @@ export function createHome(app: UiApp, openJoin: () => void): ScreenView {
     rules.update({ language: p.language, ruVariant: p.ruVariant, minWordLength: p.minWordLength, timer: p.timer }, { edit: true });
   }
 
-  return { el, update };
+  return { el, update, entry: () => (used.closest('[hidden]') ? solo.el : used) };
 }
 
 export interface JoinView extends ScreenView {
@@ -264,6 +277,7 @@ export function createJoin(a: AppActions, scanner: Scanner, close: () => void): 
 
   return {
     el,
+    entry: () => field.input,
     opened(code) {
       setProblem('');
       field.reset(code);

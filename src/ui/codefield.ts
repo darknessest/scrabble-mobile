@@ -21,6 +21,7 @@ const clean = (raw: string) => raw.toUpperCase().replace(/[\s-]/g, '').replace(/
 
 export interface CodeField {
   el: HTMLElement;
+  input: HTMLElement;
   /** Empties the field, or shows `code` ready to be corrected. */
   reset(code?: string): void;
   focus(): void;
@@ -72,10 +73,18 @@ export function createCodeField(o: { accepts: AppActions['accepts']; join(input:
     once(tile, 'deal', 400 + delay * DEAL_MS, 'codeDeal');
   }
 
+  /** Stops a join on its way; returns whether there was one. */
+  function hold(): boolean {
+    const was = timer !== 0;
+    clearTimeout(timer);
+    timer = 0;
+    return was;
+  }
   /** Joins after `ms`, unless the code is touched again or the screen is left first. */
   function joinIn(ms: number): void {
-    clearTimeout(timer);
+    hold();
     timer = window.setTimeout(() => {
+      timer = 0;
       if (full() && !el.closest('[hidden]')) o.join(code());
     }, ms);
   }
@@ -90,6 +99,7 @@ export function createCodeField(o: { accepts: AppActions['accepts']; join(input:
   }
 
   function put(ch: string): void {
+    if (!CHAR.test(ch)) o.onError(`No ${ch} in codes`);
     if (!CHAR.test(ch) || at === LEN) return refuse();
     const fixing = full();
     setSlot(at, ch);
@@ -122,7 +132,7 @@ export function createCodeField(o: { accepts: AppActions['accepts']; join(input:
     } catch {
       return; // the paste permission was refused
     }
-    clearTimeout(timer);
+    hold();
     o.onError('');
     paste(raw);
     paint();
@@ -149,16 +159,18 @@ export function createCodeField(o: { accepts: AppActions['accepts']; join(input:
   }
 
   input.addEventListener('input', () => {
-    clearTimeout(timer);
+    const joining = hold();
     o.onError('');
     typed(input.value);
     paint();
+    // One key too many (a space, a doubled letter) changed nothing: the full code still joins.
+    if (joining && !timer && full() && at === LEN) joinIn(JOIN_MS);
   });
   input.addEventListener('paste', (e) => {
     const raw = e.clipboardData?.getData('text');
     if (raw === undefined) return;
     e.preventDefault();
-    clearTimeout(timer);
+    hold();
     o.onError('');
     paste(raw);
     paint();
@@ -184,7 +196,7 @@ export function createCodeField(o: { accepts: AppActions['accepts']; join(input:
   input.addEventListener('blur', () => window.scrollTo(0, 0));
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    clearTimeout(timer);
+    hold();
     if (full()) o.join(code());
     else fail();
   });
@@ -192,8 +204,9 @@ export function createCodeField(o: { accepts: AppActions['accepts']; join(input:
 
   return {
     el,
+    input,
     reset(value = '') {
-      clearTimeout(timer);
+      hold();
       const chars = clean(value);
       slots.forEach((_, i) => setSlot(i, chars[i] ?? '', i));
       at = nextEmpty(0);

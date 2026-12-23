@@ -38,6 +38,8 @@ const SLOP = 14;
 const QUICK = 250;
 /** A touched tile floats above the finger so it stays visible, but at most this many tiles high; see rise(). */
 const RISE = 0.75;
+/** A button tapped while another finger is on the table waits this long (ms) for that finger's own tap to come first. */
+const TURN_MS = 150;
 /** The click of a press that was handled on release comes within this time (ms) and distance (px) of it, and is ignored. */
 const CLICK_MS = 700;
 const CLICK_PX = 30;
@@ -79,6 +81,8 @@ function outside(r: DOMRect, x: number, y: number): number {
 export function enableDrag(layer: HTMLElement, surfaces: HTMLElement[], hooks: DragHooks): Drag {
   /** Ends the drag that is running, if any: only one tile floats at a time, whichever finger lifted it. */
   let running: (() => void) | null = null;
+  /** Tiles still gliding to where the last drag left them, by id, and how to land them at once. */
+  const landing = new Map<string, () => void>();
   /** A mouse drag ends with a click on some common ancestor: ignore that one click. */
   let swallowClick = false;
   /** Touch presses handled on release whose click may still come. */
@@ -125,6 +129,8 @@ export function enableDrag(layer: HTMLElement, surfaces: HTMLElement[], hooks: D
     // The boxes a drag needs, measured once when it starts (nothing moves under a drag).
     let board: DOMRect | null = null;
     let home: DOMRect | null = null;
+    /** The lower edge of the screen, or of what the home indicator leaves of it. */
+    let floor = Infinity;
     let cellSize = 0;
     let small = LIFT;
 
@@ -141,13 +147,25 @@ export function enableDrag(layer: HTMLElement, surfaces: HTMLElement[], hooks: D
       const want = src.kind === 'board' ? travelled(e) - cellSize : Math.max(down.clientY - e.clientY, away);
       return Math.min(RISE * size, Math.max(0, want));
     }
+    /**
+     * The height the tile is at. In landscape the board ends right above the screen's lower edge: with less room under the finger
+     * than the tile floats above it, the tile comes down to the finger, or the last row would be out of reach.
+     */
+    function level(e: PointerEvent): number {
+      const up = rise(e);
+      const y = e.clientY - up;
+      if (!board || e.clientX < board.left || e.clientX > board.right) return y;
+      return Math.max(y, Math.min(e.clientY - Math.min(up, Math.max(0, floor - e.clientY)), board.bottom - 1));
+    }
 
     function lift(from: DragSource, e: PointerEvent): HTMLElement {
+      landing.get(from.tileId)?.(); // picked up again before it had landed: one tile, not two
       const f = makeFly(layer, from);
       size = f.offsetWidth;
       const cell = layer.querySelector<HTMLElement>('.board .c');
       board = cell?.parentElement?.getBoundingClientRect() ?? null;
       home = surface.getBoundingClientRect();
+      floor = innerHeight - (parseFloat(getComputedStyle(layer).getPropertyValue('--sb')) || 0);
       cellSize = cell?.getBoundingClientRect().width ?? 0;
       if (cellSize && size) small = Math.min(LIFT, (OVER_BOARD * cellSize) / size);
       from.el.dataset.lift = '';
@@ -169,7 +187,7 @@ export function enableDrag(layer: HTMLElement, surfaces: HTMLElement[], hooks: D
         fly = lift(src, e);
       }
       const cx = e.clientX;
-      const cy = e.clientY - rise(e);
+      const cy = level(e);
       const over = !!board && outside(board, cx, cy) === 0;
       pose = { x: cx - size / 2, y: cy - size / 2, k: over ? small : LIFT };
       setPose(fly, pose);
@@ -240,14 +258,22 @@ export function enableDrag(layer: HTMLElement, surfaces: HTMLElement[], hooks: D
     /** Glides the floating tile into where the drop put it, or back to its source, then removes it. */
     function settle(f: HTMLElement, from: DragSource, to: DropTarget | null): void {
       let dest: HTMLElement | null = null;
+      let timer = 0;
+      let landed = false;
       const done = () => {
+        if (landed) return;
+        landed = true;
+        clearTimeout(timer);
+        if (landing.get(from.tileId) === done) landing.delete(from.tileId);
         f.remove();
         delete from.el.dataset.land;
         if (dest) delete dest.dataset.land;
       };
       if (reduced()) return done();
+      landing.set(from.tileId, done);
       // The store renders on the next animation frame; this callback runs right after that render and before the paint.
       requestAnimationFrame(() => {
+        if (landed) return;
         // The cell has its tile now, or the well has turned back into one.
         if (to?.el.isConnected && (to.kind === 'cell' ? to.el.classList.contains('full') : !to.el.classList.contains('well'))) dest = to.el;
         // No target, or the drop did not take: the tile goes home.
@@ -268,21 +294,69 @@ export function enableDrag(layer: HTMLElement, surfaces: HTMLElement[], hooks: D
           fill: 'forwards'
         });
         if (!anim) return done();
-        let timer = 0;
-        const landed = () => {
-          clearTimeout(timer);
-          anim.onfinish = null;
-          anim.oncancel = null;
-          done();
-        };
-        anim.onfinish = landed;
-        anim.oncancel = landed;
-        timer = window.setTimeout(landed, ms + 200);
+        anim.onfinish = done;
+        anim.oncancel = done;
+        timer = window.setTimeout(done, ms + 200);
       });
     }
   }
 
   return { cancel: () => running?.() };
+}
+
+/**
+ * The buttons of `bar` answer a touch that overlaps another one: browsers make no click of it, so with two thumbs Play would do
+ * nothing. Such a tap runs the button's click as the finger lifts. A finger still on the table then may be about to put down the
+ * last letter: it gets TURN_MS to do so first.
+ */
+export function enableTaps(bar: HTMLElement): void {
+  const touches = new Map<number, { btn: HTMLElement | null; crowded: boolean }>();
+  let waiting: { run: () => void; timer: number } | null = null;
+  /** The button that has just answered: a click the browser makes of the same tap after all is ignored. */
+  let answered: { btn: HTMLElement; at: number } | null = null;
+
+  function flush(): void {
+    const w = waiting;
+    waiting = null;
+    clearTimeout(w?.timer);
+    w?.run();
+  }
+  function end(e: PointerEvent): void {
+    const t = touches.get(e.pointerId);
+    touches.delete(e.pointerId);
+    if (waiting) window.setTimeout(flush); // after that finger's own tap (see press above)
+    const btn = t?.btn;
+    if (!btn || !t.crowded || e.type !== 'pointerup' || outside(btn.getBoundingClientRect(), e.clientX, e.clientY) > 0) return;
+    const run = () => {
+      if (btn.closest('[inert]')) return;
+      answered = { btn, at: performance.now() };
+      btn.click();
+    };
+    flush();
+    if (!touches.size) return run();
+    waiting = { run, timer: window.setTimeout(flush, TURN_MS) };
+  }
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (e.pointerType === 'mouse') return;
+      answered = null;
+      if (e.isPrimary) touches.clear(); // the first finger down: whatever is left of earlier ones is stale
+      for (const t of touches.values()) t.crowded = true;
+      const btn = e.target instanceof Element && bar.contains(e.target) ? e.target.closest('button') : null;
+      touches.set(e.pointerId, { btn, crowded: touches.size > 0 });
+    },
+    true
+  );
+  for (const type of ['pointerup', 'pointercancel'] as const) document.addEventListener(type, end, true);
+  bar.addEventListener(
+    'click',
+    (e) => {
+      if (!answered || !e.isTrusted || e.detail === 0 || performance.now() - answered.at > CLICK_MS) return;
+      if (e.target instanceof Node && answered.btn.contains(e.target)) e.stopPropagation();
+    },
+    true
+  );
 }
 
 function makeFly(layer: HTMLElement, src: DragSource): HTMLElement {

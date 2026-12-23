@@ -60,7 +60,7 @@ svg { display: block; }
 :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 8px; }
 /* A dark ring around the gold one: gold alone is lost on cream and paper. What has a shadow of its own stands on felt, or draws the
    ring itself (tiles and squares below). */
-:where(button, a, input[type='checkbox']):focus-visible { box-shadow: 0 0 0 6px var(--gold-ink); }
+:where(button, a, summary, input[type='checkbox']):focus-visible { box-shadow: 0 0 0 6px var(--gold-ink); }
 
 .screen { position: fixed; inset: 0; height: var(--vh); }
 
@@ -114,7 +114,7 @@ svg { display: block; }
   --dock-h: 52px;
   --hud-h: 52px;
   /* What a name or a last word may take: up to the middle, since the clock stands beside the score, between those two lines. */
-  --half: calc((100vw - var(--sl) - var(--sr)) / 2 - var(--padx) - 57px);
+  --half: calc((100vw - var(--sl) - var(--sr)) / 2 - var(--padx) - 62px);
   --bs: min(calc(100vw - var(--sl) - var(--sr) - 2 * var(--padx)),
     calc(var(--vh) - var(--st) - var(--sb) - 2 * var(--pady) - var(--hud-h) - var(--rack-h) - var(--dock-h) - 3 * var(--gap)));
   display: grid;
@@ -141,6 +141,8 @@ svg { display: block; }
 .plq .lw b { font-weight: 700; letter-spacing: 0.04em; overflow: hidden; text-overflow: ellipsis; }
 .plq .lw span::before { content: '+'; }
 .plq .lw .ico + span::before { content: ''; }
+/* Alone at the table: nobody else's name needs the other half. */
+.hud.solo .plq :is(.nm, .lw) { max-width: calc(2 * var(--half)); }
 .plq.on .nm { color: var(--gold-hi); }
 .plq.on .sc, .hud.solo .sc { color: var(--ink); }
 .plq.on::after { content: ''; position: absolute; bottom: 0; left: 0; width: 28px; height: 3px; border-radius: 2px; background: var(--gold); }
@@ -200,6 +202,12 @@ svg { display: block; }
 /* Worth 10: two digits need the corner to themselves, or the tail of Q and Щ runs into them. */
 .tile.ten b { transform: translateX(-0.4cqw) scale(0.94); }
 .tile.ten i { right: 0.1cqw; bottom: 0.2cqw; font-size: max(6px, 1.7cqw); letter-spacing: -0.09em; }
+/* On a phone's board a wide letter (Ж, Ш, Щ, Ю) would touch its value: it steps aside a little. */
+@container (max-width: 480px) {
+  .tile b { transform: translate(-0.35cqw, -0.2cqw) scale(0.96); }
+  .tile.ten b { transform: translate(-0.6cqw, -0.35cqw) scale(0.9); }
+  .tile.ten i { right: 0.05cqw; bottom: 0.05cqw; }
+}
 .tile.bl b { color: var(--blank-ink); }
 .tile.last { background: linear-gradient(var(--last), var(--last-2)); box-shadow: inset 0 0 0 max(1.5px, 0.3cqw) var(--last-ring), 0 0.15cqw 0.35cqw rgba(60, 35, 10, 0.35); }
 /* My word in progress. Gold means "being placed", green "checked and fine", red "does not count" (data-word: see WordLook). */
@@ -221,7 +229,7 @@ svg { display: block; }
 .tile.q { z-index: 2; box-shadow: 0 0 0 max(2px, 0.38cqw) var(--gold), 0 0.5cqw 0.9cqw rgba(0, 0, 0, 0.35); animation: pulse 1.2s ease-in-out infinite; }
 .tile[data-lift], .tile[data-land] { opacity: 0.3; }
 /* The word's score while it is built, and the '+N' chip once it is played (tiles.css), sit at the end of the word: above an
-   across word, right of a down word, turned back inside at the edge of the board (data-edge: see wordEnd). */
+   across word, right of a down word, or on another side that has no letter (data-edge: see wordEnd). */
 .badge, .gain {
   --ax: -50%; --ay: 0px;
   position: absolute; left: 50%; bottom: 88%; translate: var(--ax) var(--ay); padding: 0.35cqw 1cqw; border-radius: 99px;
@@ -292,9 +300,9 @@ svg { display: block; }
 .dock.ex { grid-template-columns: 44px minmax(0, 1fr); }
 .more, .dock .side { display: none; }
 .more { position: relative; }
-.pop { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 9; width: 180px; padding: 6px; border-radius: 14px; background: var(--felt-deep); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45); }
-.pop button { width: 100%; height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 10px; border-radius: 10px; font-weight: 650; }
-.pop button:active { background: rgba(243, 236, 218, 0.1); }
+.more > .pop { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 9; width: 180px; padding: 6px; border-radius: 14px; background: var(--felt-deep); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45); }
+.more > .pop button { width: 100%; height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 10px; border-radius: 10px; font-weight: 650; }
+.more > .pop button:active { background: rgba(243, 236, 218, 0.1); }
 
 /* ---- side score sheet (landscape only) ---- */
 .hist { grid-area: hist; display: none; min-height: 0; overflow: hidden; -webkit-mask-image: linear-gradient(transparent, #000 28%); mask-image: linear-gradient(transparent, #000 28%); }
@@ -304,6 +312,9 @@ svg { display: block; }
 .hist li span b { letter-spacing: 0.04em; font-weight: 650; color: var(--ink); overflow: hidden; text-overflow: ellipsis; }
 .hist li:last-child span:has(> *) { color: var(--gold-hi); }
 .hist li:last-child b { color: inherit; }
+/* A word whose chip is still on its way to the score: its place is kept. */
+.hist li span { transition: opacity 120ms ease-out; }
+.hist li .aloft { opacity: 0; }
 
 /* ---- portrait: the board is as wide as the screen, so the scoreboard gets all the height that is left and grows with it ---- */
 @media (max-aspect-ratio: 3/5) {
@@ -344,7 +355,7 @@ svg { display: block; }
     --avh: calc(var(--vh) - var(--st) - var(--sb) - 2 * var(--pady));
     --panel: clamp(332px, calc(100vw - var(--sl) - var(--sr) - 2 * var(--padx) - var(--avh) - 18px), 420px);
     --bs: min(var(--avh), calc(100vw - var(--sl) - var(--sr) - 2 * var(--padx) - var(--panel) - 18px));
-    --half: calc(var(--panel) / 2 - 57px);
+    --half: calc(var(--panel) / 2 - 62px);
     --t: clamp(44px, calc((var(--panel) - 18px) / 7), 54px);
     grid-template-columns: var(--bs) var(--panel);
     grid-template-rows: auto minmax(0, 1fr) var(--rack-h) var(--dock-h);
@@ -407,7 +418,7 @@ svg { display: block; }
   .dock .play .pts { background: none; padding: 0; font-size: 18px; }
 }
 @media (min-aspect-ratio: 21/20) and (max-aspect-ratio: 3/2) and (max-height: 560px) and (min-width: 460px) {
-  .game { --padx: 8px; --half: calc((100vw - var(--sl) - var(--sr)) / 2 - var(--padx) - 57px); column-gap: 8px; justify-content: stretch; }
+  .game { --padx: 8px; --half: calc((100vw - var(--sl) - var(--sr)) / 2 - var(--padx) - 62px); column-gap: 8px; justify-content: stretch; }
   .zone { align-self: end; }
   .hist { display: none; }
   .hud { align-self: end; padding-top: 0; }
@@ -420,12 +431,13 @@ svg { display: block; }
 }
 
 @media (hover: hover) {
-  .ib:not(:disabled):not([aria-disabled='true']):hover { background: rgba(243, 236, 218, 0.14); }
+  /* No heavier than one class: a button with a face of its own (asking 'Remove?', a gold one) keeps it under the pointer. */
+  .ib:where(:not(:disabled):not([aria-disabled='true'])):hover { background: rgba(243, 236, 218, 0.14); }
   .play:not(:disabled):not([aria-disabled='true']):not(.off):hover { filter: brightness(1.06); }
   .rt:not(.well):not([data-drop]):hover { transform: translateY(-3px); }
   .rt.sel:hover, .rt.x:hover { transform: translateY(-8px); }
   .armed .c:not(.full):hover { box-shadow: inset 0 0 0 max(2px, 0.4cqw) var(--gold); }
-  .pop button:hover { background: rgba(243, 236, 218, 0.1); }
+  .more > .pop button:hover { background: rgba(243, 236, 218, 0.1); }
 }
 
 /* Reduced motion: every animation and transition jumps to its end in 1 ms (so animationend and transitionend still fire and the

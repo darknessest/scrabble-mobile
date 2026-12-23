@@ -105,6 +105,9 @@
    because motion.once() waits for that named animation to end and would otherwise fall back to its timer. */
 @media (prefers-reduced-motion: reduce) {
   .rt:not(.well):not(.sel):not(.x):active { transform: none; filter: brightness(0.94); }
+  /* A refusal is said by a blink instead of a shake. */
+  .tile.shake, .tip.shake, .wells.shake { animation-duration: 280ms !important; }
+  @keyframes tShake { 50% { opacity: 0.3; } }
   .rt.rise, .tile.land, .tile.reveal { animation-duration: 120ms !important; animation-timing-function: ease-out !important; }
   @keyframes rtRise { from { opacity: 0; } }
   @keyframes tLand { from { opacity: 0; } }

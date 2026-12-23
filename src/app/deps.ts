@@ -26,8 +26,11 @@ export interface AppDeps {
     ensure(key: DictKey, onProgress: (progress: number) => void): Promise<Dictionary>;
   };
   storage: {
-    /** Files the snapshot under its own slot (see slotOf); the other slots stay as they are. */
-    save(snapshot: Snapshot): Promise<void>;
+    /**
+     * Files the snapshot under its own slot (see slotOf); the other slots stay as they are. `giveWay`: a newer save by another page
+     * stays. Resolves with what the slot holds then.
+     */
+    save(snapshot: Snapshot, giveWay: boolean): Promise<Snapshot | null>;
     load(): Promise<SavedSlots>;
     clear(slot: SavedSlot): Promise<void>;
   };

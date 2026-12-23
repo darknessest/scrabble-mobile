@@ -19,9 +19,11 @@ import type { AppActions, AppState, DictKey, LinkStatus, LocalPlacement, PairSta
 const TOAST_MS = 3500;
 const PERSIST_MS = 150;
 const DRAFT_MS = 120;
+/** The ticker during the ready countdown. */
 const TICK_MS = 250;
-/** The ticker over the last second of my own turn. */
+/** The ticker over the last second of a turn; before that it sleeps, but never longer than TICK_MAX_MS: the device may sleep too. */
 const TICK_FAST_MS = 100;
+const TICK_MAX_MS = 5000;
 /** A finished word on my board is played by itself with this long left on my clock, so a guest's still reaches the host in time. */
 const BUZZER_MS = 400;
 /** Host: how long after the deadline a guest with tiles on the board may still be heard, for a word played at 0:00 over a slow link. */
@@ -32,6 +34,8 @@ const LOG_LINES = 200;
 const BYE_MS = 250;
 /** The relay keeps an idle room this long: an invite or a finished game older than that has nobody left to meet in it. */
 const ROOM_MS = 30 * 60_000;
+/** A new game waits at most this long for the saved ones to be read: it must not replace one nobody was asked about. */
+const LOAD_MS = 1000;
 const REMOTE_ACTIONS = new Set(['move', 'pass', 'exchange']);
 
 export interface App {
@@ -105,9 +109,13 @@ function savedGame(snap: Snapshot, now: number): SavedGame | null {
   // A finished solo game is over. One with a friend can still have its rematch while the room lasts.
   if (g.ended && (snap.role === 'solo' || now - snap.savedAt > ROOM_MS)) return null;
   const mineFirst = [...g.players].sort((a, b) => Number(b === snap.me) - Number(a === snap.me));
+  const name = (p: PlayerId) => snap.session.names[p] ?? p;
   // The view writes a negative score with a real minus sign too (num in ui/format.ts).
-  const summary = mineFirst.map((p) => `${snap.session.names[p] ?? p} ${String(g.scores[p] ?? 0).replace('-', '−')}`).join(' · ');
-  return { summary, moves: g.moveNumber, ended: !!g.ended, savedAt: snap.savedAt };
+  const score = (p: PlayerId) => String(g.scores[p] ?? 0).replace('-', '−');
+  // The numbers first: only a long name can be cut off then. My own name says nothing here.
+  const summary = [mineFirst.map(score).join(' : '), ...mineFirst.slice(1).map(name)].join(' · ');
+  const spoken = mineFirst.map((p) => `${name(p)} ${score(p)}`).join(', ');
+  return { summary, spoken, moves: g.moveNumber, ended: !!g.ended, savedAt: snap.savedAt };
 }
 
 export function createApp(deps: AppDeps): App {
@@ -146,6 +154,10 @@ export function createApp(deps: AppDeps): App {
   let acceptManualAnswer: ((code: string) => Promise<void>) | null = null;
   let room: string | null = null;
   const saved: Record<SavedKind, Snapshot | null> = { solo: null, friend: null }; // what Home can resume
+  const page = Math.random().toString(36).slice(2); // names the saves of this page (deps.random deals the tiles)
+  let since = 0; // when this page began or took up the session
+  let loaded = false; // the saved games have been read
+  let unsaved = false; // the last save failed, and the player has been told
   let armedFor = '';
   // Solo clock: the player did something this turn; the clock ran out on a turn nobody touched and waits; the page is hidden.
   let touched = false;
@@ -170,6 +182,7 @@ export function createApp(deps: AppDeps): App {
   let persistTimer: number | null = null;
   let draftTimer: number | null = null;
   let tickTimer: number | null = null;
+  let tickFor: number | null = null; // the deadline it waits for
 
   // ---- state plumbing ----
 
@@ -299,14 +312,18 @@ export function createApp(deps: AppDeps): App {
     recheckClock();
   }
 
-  // One ticker for the whole app, alive only while a clock runs. The views draw the seconds themselves.
+  // One ticker for the whole app, alive only while a clock runs. The views draw the seconds themselves, so it sleeps until there is
+  // something to do: the countdown, and the last second of a turn (the buzzer, the deadline, and the wait for a guest's last word).
   function syncTicker() {
-    const needed = state.clock.turnEndsAt !== null || state.clock.startsAt !== null;
-    if (needed && tickTimer === null) tickTimer = clock.setTimeout(tick, myTurnLeft() < 1000 ? TICK_FAST_MS : TICK_MS);
-    if (!needed && tickTimer !== null) {
-      clock.clearTimeout(tickTimer);
-      tickTimer = null;
-    }
+    const { turnEndsAt, startsAt } = state.clock;
+    const due = startsAt ?? turnEndsAt;
+    if (due === tickFor && (due === null || tickTimer !== null)) return;
+    if (tickTimer !== null) clock.clearTimeout(tickTimer);
+    tickTimer = null;
+    tickFor = due;
+    if (due === null) return;
+    const last = due - clock.now() - 1000;
+    tickTimer = clock.setTimeout(tick, startsAt !== null ? TICK_MS : Math.min(TICK_MAX_MS, Math.max(TICK_FAST_MS, last)));
   }
 
   function tick() {
@@ -356,18 +373,37 @@ export function createApp(deps: AppDeps): App {
       // A host that switched to Same Wi-Fi keeps the room code for switching back, but resumes the method in use.
       room: state.pair.method === 'relay' ? room : null,
       turnMsLeft: state.clock.turnEndsAt === null ? state.clock.heldMs : Math.max(0, state.clock.turnEndsAt - now),
+      placements: state.local.placements,
+      rackOrder: state.local.rackOrder,
+      page,
+      since,
     };
   }
 
   function persistSoon() {
-    if (persistTimer === null) persistTimer = clock.setTimeout(persistNow, PERSIST_MS);
+    if (persistTimer === null) persistTimer = clock.setTimeout(() => persistNow(), PERSIST_MS);
   }
 
-  function persistNow(): Snapshot | null {
+  /**
+   * `turned`: a turn has just been played here, which counts whatever another tab did. Any other save gives way to a newer one;
+   * `kept` then gets the one that stayed.
+   */
+  function persistNow({ turned = false, kept }: { turned?: boolean; kept?: (stored: Snapshot) => void } = {}): Snapshot | null {
     if (persistTimer !== null) clock.clearTimeout(persistTimer);
     persistTimer = null;
     const snap = snapshot();
-    if (snap && slotOf(snap)) deps.storage.save(snap).catch((e) => log(`save failed: ${describe(e)}`));
+    if (!snap || !slotOf(snap)) return snap;
+    deps.storage.save(snap, !turned).then(
+      (stored) => {
+        unsaved = false;
+        if (stored && stored !== snap) kept?.(stored);
+      },
+      (e) => {
+        log(`save failed: ${describe(e)}`);
+        if (!unsaved) toast('Game not saved', 'bad');
+        unsaved = true;
+      },
+    );
     return snap;
   }
 
@@ -517,7 +553,7 @@ export function createApp(deps: AppDeps): App {
       send({ t: 'state', v: PROTOCOL_VERSION, session, view: toView(game, state.opponent), clock: clockInfo() });
     }
     // A finished turn is saved at once: a save started while the page goes away may not land (WebKit).
-    if (turned) persistNow();
+    if (turned) persistNow({ turned });
     else persistSoon();
     checkEndgame();
   }
@@ -767,7 +803,8 @@ export function createApp(deps: AppDeps): App {
   function openHostLink(method: 'relay' | 'manual') {
     closeLink();
     const relay = deps.net.relay;
-    if (method === 'relay' && relay && state.diag.online) {
+    // A session that has its room keeps it without internet too: the link comes up by itself later, and the friend waits there.
+    if (method === 'relay' && relay && (state.diag.online || room)) {
       room ??= deps.net.newRoomCode();
       setPair({ method, room, joinUrl: deps.net.joinUrl(room), offerCode: null, answerCode: null, awaitingAnswer: false, error: null });
       persistSoon(); // a reload offers the same room
@@ -838,7 +875,9 @@ export function createApp(deps: AppDeps): App {
           if (msg.v !== PROTOCOL_VERSION) return versionMismatch(msg.v);
           if (!s || !state.opponent) return;
           const name = (typeof msg.name === 'string' ? msg.name : '').trim().slice(0, NAME_MAX) || 'Guest';
-          return commit({ names: { ...s.names, [state.opponent]: name } });
+          // Somebody new in the seat (a guest who was here before names the session) has not agreed to anything yet.
+          const ready = s.started || msg.sessionId === s.id ? s.ready : { ...s.ready, [state.opponent]: false };
+          return commit({ names: { ...s.names, [state.opponent]: name }, ready });
         }
         case 'intent':
           return onIntent(msg.intent);
@@ -917,6 +956,7 @@ export function createApp(deps: AppDeps): App {
   function placementsChanged() {
     judgeLocal();
     dropMoveToasts();
+    persistSoon();
     if (!state.opponent || !myTurn()) return;
     if (draftTimer !== null) clock.clearTimeout(draftTimer);
     draftTimer = clock.setTimeout(() => {
@@ -954,15 +994,22 @@ export function createApp(deps: AppDeps): App {
 
   const clearSlot = (slot: SavedSlot) => deps.storage.clear(slot).catch((e) => log(`clear failed: ${describe(e)}`));
 
-  /** Drops the session (link, timers, game), saved in its own slot on the way out. An invite nobody played on is dropped. */
-  function endSession({ bye = true } = {}) {
+  /**
+   * Drops the session (link, timers, game), saved in its own slot on the way out. An invite nobody played on is dropped. `next`: the
+   * room the coming session shows as a guest; one the address names already stays there, and with it the mark of its history entry.
+   */
+  function endSession({ bye = true, next = null }: { bye?: boolean; next?: string | null } = {}) {
     const last = snapshot();
     const slot = last && slotOf(last);
     if (slot === 'invite') clearSlot(slot);
-    else if (slot) showSaved(slot, persistNow());
+    else if (slot) {
+      // Another tab is further: that is the game to go back to.
+      const snap = persistNow({ kept: (stored) => saved[slot] === snap && showSaved(slot, stored) });
+      showSaved(slot, snap);
+    }
     if (bye) sayBye();
     closeLink();
-    deps.env.showRoom(null);
+    if (next === null || deps.net.roomFromLocation() !== next) deps.env.showRoom(null);
     for (const t of [persistTimer, draftTimer]) if (t !== null) clock.clearTimeout(t);
     persistTimer = draftTimer = null;
     game = null;
@@ -972,7 +1019,11 @@ export function createApp(deps: AppDeps): App {
     rulesRev = 0;
     readyOnLoad = rematchOnLoad = null;
     touched = idle = resync = false;
-    dropMoveToasts();
+    since = clock.now();
+    // What was said about this game means nothing on Home or in the next one.
+    moveToasts.clear();
+    if (toastTimer !== null) clock.clearTimeout(toastTimer);
+    toastTimer = null;
     armedFor = overShownFor = timeoutShownFor = '';
     set({
       role: null,
@@ -987,13 +1038,23 @@ export function createApp(deps: AppDeps): App {
       gone: false,
       newBest: null,
       pair: idlePair(relayAvailable()),
-      ui: { ...state.ui, sheet: null, blankFor: null, overDismissed: false },
+      ui: { sheet: null, blankFor: null, overDismissed: false, toasts: [] },
     });
+  }
+
+  /** The tiles I had laid down and my rack's order, where they still fit the game on the table. */
+  function restoreLocal({ placements = [], rackOrder = [] }: Snapshot) {
+    const v = state.view;
+    if (!v || v.ended) return;
+    const fits = placements.every((p) => v.board[p.y]?.[p.x] === null && v.rack.some((t) => t.id === p.tileId));
+    setLocal({ placements: fits ? placements : [], rackOrder: reconcileOrder(rackOrder, v.rack) });
+    judgeLocal();
   }
 
   /** Puts a saved session back on the table (or, not started yet, on the pair screen) and looks for the friend again. */
   function restore(snap: Snapshot) {
-    endSession();
+    // At most a newcomer's knock at the same room ends here, so nobody is told.
+    endSession({ bye: false, next: snap.role === 'client' ? snap.room : null });
     const { role, me, session } = snap;
     room = snap.room;
     if (session.lastTimeout) timeoutShownFor = `${session.id}:${session.lastTimeout.moveNumber}`;
@@ -1003,6 +1064,7 @@ export function createApp(deps: AppDeps): App {
       const stay = !!room || !!snap.view?.ended;
       set({ role, me, opponent: 'host', session, screen: stay ? 'game' : 'pair' });
       if (snap.view) showView(snap.view);
+      restoreLocal(snap);
       runTurnClock(session.settings.timer.enabled && !snap.view?.ended ? snap.turnMsLeft : null); // held until the host answers
       if (room) openClientRelay(room);
       else needOffer();
@@ -1020,6 +1082,7 @@ export function createApp(deps: AppDeps): App {
     const full = s.started && !game.ended && s.settings.timer.enabled ? turnMs(s) : null;
     runTurnClock(full === null ? null : (snap.turnMsLeft ?? full));
     commit();
+    restoreLocal(snap);
     if (!isHost) return;
     openHostLink(room ? 'relay' : 'manual');
     if (state.pair.method === 'manual' && !game.ended) set({ screen: 'pair' });
@@ -1041,12 +1104,14 @@ export function createApp(deps: AppDeps): App {
     },
 
     startSolo() {
+      if (!loaded) return onceLoaded('solo', () => actions.startSolo());
       endSession();
       beginAuthority('solo');
       set({ screen: 'game' });
     },
 
     host(method) {
+      if (!loaded) return onceLoaded('friend', () => actions.host(method));
       endSession();
       beginAuthority('host');
       set({ screen: 'pair' });
@@ -1058,8 +1123,16 @@ export function createApp(deps: AppDeps): App {
       if (!text) return;
       const code = deps.net.normalizeRoomCode(text);
       if (!code && /^https?:\/\//i.test(text)) return toast('No room in that link', 'bad');
+      // My own invite: I am in that room already. Only the link's address has to go, or a reload would knock as a guest.
+      if (state.role === 'host' && code !== null && code === room) {
+        deps.env.showRoom(null);
+        return emit();
+      }
+      // The room of my game with a friend: back to that game, whichever side of it I was on.
+      if (state.role === null && code !== null && saved.friend?.room === code) return actions.resume('friend');
       // The link of the room I am already in only joins it again: that is not leaving.
-      endSession({ bye: !(state.role === 'client' && code !== null && code === room) });
+      endSession({ bye: !(state.role === 'client' && code !== null && code === room), next: code });
+      if (code !== null && saved.friend?.room === code) return restore(saved.friend);
       set({ role: 'client', me: 'client', opponent: 'host', screen: 'pair' });
       room = code;
       if (code) openClientRelay(code);
@@ -1097,9 +1170,25 @@ export function createApp(deps: AppDeps): App {
       if (state.role === 'host' && state.session && !state.session.started) set({ screen: 'pair' });
     },
 
+    showTable() {
+      if (state.session?.started) set({ screen: 'game' });
+    },
+
     resume(kind) {
-      const snap = saved[kind];
-      if (snap) restore(snap);
+      const mine = saved[kind];
+      if (!mine) return;
+      const go = (snap: Snapshot) => {
+        if (state.role === null) restore(snap);
+      };
+      // Read afresh: the game may have gone on in another tab since this one saw it.
+      deps.storage.load().then(
+        (slots) => {
+          const stored = slots[kind];
+          const further = stored?.session.id === mine.session.id ? stored.session.rev - mine.session.rev : 0;
+          go(stored && (further || stored.savedAt - mine.savedAt) > 0 ? stored : mine);
+        },
+        () => go(mine),
+      );
     },
 
     discardSaved(kind) {
@@ -1165,11 +1254,13 @@ export function createApp(deps: AppDeps): App {
     shuffle() {
       touch();
       setLocal({ rackOrder: shuffle([...state.local.rackOrder], deps.random) });
+      persistSoon();
     },
 
     reorderRack(tileId, toIndex) {
       touch();
       setLocal({ rackOrder: moveItem(state.local.rackOrder, tileId, toIndex) });
+      persistSoon();
     },
 
     chooseBlank(letter) {
@@ -1277,7 +1368,8 @@ export function createApp(deps: AppDeps): App {
     reconnect() {
       if (state.role === 'host') {
         openHostLink(state.pair.method);
-        if (state.pair.method === 'manual') set({ screen: 'pair' });
+        // Without internet the pair screen says so and has the other way (Same Wi-Fi); once linked, the game is back by itself.
+        if (state.pair.method === 'manual' || !state.diag.online) set({ screen: 'pair' });
       } else if (state.role === 'client') {
         if (room) return openClientRelay(room);
         closeLink();
@@ -1347,12 +1439,17 @@ export function createApp(deps: AppDeps): App {
     },
     (e) => log(`dictionary status failed: ${describe(e)}`),
   );
-  deps.storage.load().then(
+  const reading = deps.storage.load().then(
     ({ solo, friend, invite }) => {
+      loaded = true;
       if (solo && !state.saved.solo) showSaved('solo', solo);
       if (friend && !state.saved.friend) showSaved('friend', friend);
-      const fresh = !!invite && clock.now() - invite.savedAt < ROOM_MS;
+      // One older than my game with a friend is of a room I have left for that game.
+      const fresh = !!invite && clock.now() - invite.savedAt < ROOM_MS && invite.savedAt > (friend?.savedAt ?? 0);
       if (invite && !fresh) clearSlot('invite');
+      // Opened with the link of a room I already have a place in (my own invite, a guest's reload): that game, not a newcomer.
+      const known = state.role === 'client' && !state.session && room ? [fresh ? invite : null, saved.friend].find((s) => s?.room === room) : null;
+      if (known) return restore(known);
       if (state.role) return; // a join link, or a game begun meanwhile
       const { launch } = deps.env;
       if (launch === 'solo') {
@@ -1365,8 +1462,25 @@ export function createApp(deps: AppDeps): App {
         actions.host();
       }
     },
-    (e) => log(`load failed: ${describe(e)}`),
+    (e) => {
+      loaded = true;
+      log(`load failed: ${describe(e)}`);
+      if (state.role) return;
+      if (deps.env.launch === 'solo') actions.startSolo();
+      if (deps.env.launch === 'host') actions.host();
+    },
   );
+  /**
+   * A new game asked for before the saved ones are known waits for them, and stays away when there is one it would replace: Home
+   * now shows it, and asks. Reading them takes some ten milliseconds; one that hangs is not waited for.
+   */
+  function onceLoaded(kind: SavedKind, start: () => void) {
+    void Promise.race([reading, new Promise<void>((done) => clock.setTimeout(done, LOAD_MS))]).then(() => {
+      loaded = true;
+      const g = state.saved[kind];
+      if (!state.role && !(g && g.moves > 0 && !g.ended)) start();
+    });
+  }
   const joinRoom = deps.net.roomFromLocation();
   if (joinRoom) actions.join(joinRoom);
 

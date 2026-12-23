@@ -1,6 +1,6 @@
 import type { GameState, GameView, PlayerId } from '../core/types';
 import type { SessionInfo } from '../net/protocol';
-import type { Role } from '../app/types';
+import type { LocalPlacement, Role } from '../app/types';
 import { idbAtomic, idbDelete, LEGACY_SESSION_KEY, request } from './db';
 import { migrateLegacySession } from './legacy';
 
@@ -17,6 +17,12 @@ export interface Snapshot {
   /** Relay room code, to re-join after a reload. */
   room: string | null;
   turnMsLeft: number | null;
+  /** My tiles laid down but not played yet, and the order of my rack. Missing in saves of earlier versions. */
+  placements?: LocalPlacement[];
+  rackOrder?: string[];
+  /** The page that wrote it, and when that page began or took up the session: one game can be open in several tabs or windows. */
+  page?: string;
+  since?: number;
 }
 
 /**
@@ -37,13 +43,37 @@ export function slotOf({ role, session }: Pick<Snapshot, 'role' | 'session'>): S
   return role === 'host' ? 'invite' : null;
 }
 
-export async function saveSnapshot(snapshot: Snapshot): Promise<void> {
+/**
+ * Whether `stored` stays when this page would save `snap` in its place: another page is further in the same game, or has taken up a
+ * game of this kind after this page did (a tab left open on an older move must not undo the newer ones as it closes); or it is the
+ * whole game, kept by the host, and `snap` only its guest's copy in the same browser.
+ */
+function outranks(stored: Snapshot, snap: Snapshot): boolean {
+  const same = stored.session.id === snap.session.id;
+  if (same && stored.game && !snap.game) return true;
+  if (stored.page === snap.page) return false;
+  if (same && stored.session.rev !== snap.session.rev) return stored.session.rev > snap.session.rev;
+  return (stored.since ?? 0) > (snap.since ?? 0);
+}
+
+/**
+ * Files the snapshot under its slot and resolves with what the slot holds then. `giveWay`: a newer save there stays (see outranks).
+ * Without it the snapshot is written in any case, and without reading first, so that it still lands when the page is closing.
+ */
+export async function saveSnapshot(snapshot: Snapshot, giveWay = false): Promise<Snapshot | null> {
   const slot = slotOf(snapshot);
-  if (!slot) return;
-  await idbAtomic('kv', async (kv) => {
+  if (!slot) return null;
+  return idbAtomic('kv', async (kv) => {
+    if (giveWay) {
+      const [stored, friend] = await Promise.all([slotKey(slot), slotKey('friend')].map((key) => request<unknown>(kv.get(key)).then(usable)));
+      if (stored && outranks(stored, snapshot)) return stored;
+      // The game of this invite has started in another tab.
+      if (slot === 'invite' && friend?.session.id === snapshot.session.id) return null;
+    }
     kv.put(snapshot, slotKey(slot));
     if (slot === 'friend' && snapshot.role === 'host') kv.delete(slotKey('invite'));
     kv.transaction.commit?.(); // now, without a trip back to this page: it may be closing
+    return snapshot;
   });
 }
 

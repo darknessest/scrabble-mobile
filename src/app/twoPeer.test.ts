@@ -93,7 +93,7 @@ function device(clock: ReturnType<typeof manualClock>, relay: ReturnType<typeof 
   const deps: AppDeps = {
     version: 'test',
     dict: { status: async () => ({ en: { ready: true, words: dict.size }, ru: { ready: false }, 'ru-strict': { ready: false } }), ensure: async () => dict },
-    storage: { save: async () => {}, load: async () => ({ solo: null, friend: null, invite: null }), clear: async () => {} },
+    storage: { save: async (s) => s, load: async () => ({ solo: null, friend: null, invite: null }), clear: async () => {} },
     net: {
       relay: relay.relay,
       manualHost: () => Promise.reject(new Error('unused')),

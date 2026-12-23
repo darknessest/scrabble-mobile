@@ -8,12 +8,17 @@
   .ib, .dock .play, .rc, .swi:not(.native) { outline: 1.5px solid currentColor; outline-offset: -1.5px; }
   .swi:not(.native) { outline-color: var(--paper-ink); }
   .ib:focus-visible, .dock .play:focus-visible, .swi:focus-visible, .rc:has(select:focus-visible) { outline: 3px solid var(--gold); outline-offset: 2px; }
+  .tile.ghost { animation: none; color: var(--tile-ink); }
+  .unseen .lt.none { opacity: 0.7; }
 }
 
 @media (forced-colors: active) {
   /* The board and the tiles are pictures: their colours are the game. So is what shows its state by a background alone. */
-  .board, .rack, .tile, .rt, .fly, .badge, .gain, .lt, .dot, .progress, .dbar, .swi:not(.native), .lang [aria-checked='true'], .seg [aria-selected='true'] { forced-color-adjust: none; }
+  .board, .rack, .tile, .rt, .fly, .badge, .gain, .lt, .dot, .progress, .dbar, .swi:not(.native), .lang [aria-pressed='true'], .seg [aria-pressed='true'], .cf input { forced-color-adjust: none; }
   .play, .ib, .rc, .mode, .ghostbtn, .mini, .pill, .bigbtn, .scanbig, .lang button { border: 1px solid ButtonBorder; }
+  /* Fields that show their edge and focus by a shadow, which is gone here. */
+  .cf .w, .codein input { border: 1px solid ButtonBorder; }
+  .cf input:focus ~ .wells .at, .codein input:focus { outline: 3px solid Highlight; }
   .rt.sel, .rt.x, .c.cur, [data-drop] { outline: 3px solid Highlight; outline-offset: 1px; }
   .ico { color: inherit !important; }
   /* Its gradient is gone here: nothing else would keep the board from showing through the words. */

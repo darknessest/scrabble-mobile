@@ -7,7 +7,7 @@ import './sheets.css';
 import './contrast.css';
 import type { AppActions, AppState } from '../app/types';
 import { createAnnouncer } from './announce';
-import { h, leaving, type Leaving } from './dom';
+import { byKey, focusOn, h, leaving, type Leaving } from './dom';
 import { diffEvents, type UiEvent } from './events';
 import { canFly } from './flight';
 import { handle as fxHandle, setFx } from './fx';
@@ -69,9 +69,9 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
   // The entry keeps the URL (and its #room hash) exactly. It is removed with history.back() only while it is still the current,
   // untouched entry: a new URL (env.showRoom naming another room or none, a join link's new hash entry) means the history moved
   // on, and going back then could land on an older #room and make the hashchange handler join it again. env.showRoom on the
-  // same URL keeps the entry's state, so the marker survives a Resync (and main.ts restores it after a reload's rejoin); a
-  // reload with the marker still on the current entry adopts it, so the first render pops it (or keeps it for whatever is
-  // already open) instead of leaving a second entry for the same URL. After a reload that pop may load the entry below afresh.
+  // same URL keeps the entry's state, so the marker survives a Resync and a reload's rejoin; a reload with the marker still on
+  // the current entry adopts it, so the first render pops it (or keeps it for whatever is already open) instead of leaving a
+  // second entry for the same URL. After a reload that pop may load the entry below afresh.
   //
   // Every entry of ours carries a mark, the plain one below included, so arriving at a mark is Back or Forward and arriving at
   // none is a link. A link to the room already open replaces our entry in place: it gets its mark back, and nothing closes. A
@@ -196,7 +196,8 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     if (hold) return endHold();
     if (closeLayer()) return;
     const s = app.getState();
-    if (s.screen === 'pair' || (s.screen === 'game' && !s.session?.started)) a.leave();
+    if (s.screen === 'pair' && s.session?.started) raw.showTable();
+    else if (s.screen === 'pair' || (s.screen === 'game' && !s.session?.started)) a.leave();
     else if (s.screen === 'game') raw.openSheet('menu');
   }
 
@@ -280,18 +281,23 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     render(app.getState());
     join.opened(code);
   }
-  const home = createHome(ui, () => openJoin());
+  const say = (line: string) => announcer.say(line);
+  const home = createHome(ui, () => openJoin(), say);
   const join = createJoin(a, scanner, () => {
     joinOpen = false;
     render(app.getState());
   });
-  const pair = createPair(ui, scanner, (code) =>
-    afterBack(() => {
-      raw.leave();
-      openJoin(code);
-    })
+  const pair = createPair(
+    ui,
+    scanner,
+    (code) =>
+      afterBack(() => {
+        raw.leave();
+        openJoin(code);
+      }),
+    say
   );
-  const game = createGame({ ...ui, rematchRules: (s) => over.rematchRules(s) });
+  const game = createGame({ ...ui, rematchRules: (s) => over.rematchRules(s), say });
   const toasts = createToasts((id) => a.dismissToast(id));
   const menu = createMenu(a);
   const blank = createBlankPicker(a);
@@ -303,6 +309,8 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
   const exits = Object.fromEntries(Object.entries(screens).map(([name, v]) => [name, leaving(v.el, SCREEN_MS)])) as Record<ScreenName, Leaving>;
   /** Everything that can lie over a screen and hold the focus. */
   const layers = [ready.el, over.el, menu.el, blank.el, unseen.el, scanner.el];
+  /** What a key press goes on with where nothing else has the focus. (The game screen sees to its own.) */
+  const entries = { home: () => home.entry(), join: () => join.entry(), pair: () => pair.entry(), game: () => null };
   const wake = createWake(() => app.getState());
   const felt = { board: game.zone, namesTop: () => game.namesTop() };
 
@@ -453,26 +461,32 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     else if (wait < Infinity) nap = window.setTimeout(wakeFrame, wait);
   }
 
+  const screenOf = (s: AppState): ScreenName => (s.screen === 'home' && joinOpen ? 'join' : s.screen);
+
   /** What lies under something else cannot be reached. A layer on its way out keeps its own inert. */
   const cover = (el: HTMLElement, on: boolean) => {
     if (!el.classList.contains('out')) el.inert = on;
   };
 
   function render(now: AppState): void {
+    // The camera belongs to the screen that opened it, and that is about to go. (Closing it renders again.)
+    if (scanner.isOpen() && screenOf(now) !== shown) return scanner.close();
     // What happened since the last render, for sound, haptics, the animating views and the live region.
     const ev = holdBlip(holdResults(now === prev ? [] : diffEvents(prev, now), prev, now), now);
     prev = now;
     const s = staged(now);
 
     if (s.screen !== 'home') joinOpen = false;
-    const current = s.screen === 'home' && joinOpen ? 'join' : s.screen;
+    const current = screenOf(s);
+    const turned = current !== shown;
     // Before Go the lobby covers the game: the scoreboard behind it has nothing to say yet.
     const gated = s.screen === 'game' && s.role !== 'solo' && !s.session?.started;
     game.el.classList.toggle('gated', gated);
 
-    // A hand dealt from behind a stage waits until that has begun to leave, and its clatter with it.
+    // A hand dealt from behind a stage waits until that has begun to leave (with the screen, until that can be seen), and its
+    // clatter with it.
     const deal = ev.some((e) => e.t === 'deal' && !e.silent);
-    const lag = deal && (ready.isOpen() || over.isOpen()) && !reduced() ? DEAL_LAG : 0;
+    const lag = deal && (turned || ready.isOpen() || over.isOpen()) && !reduced() ? DEAL_LAG : 0;
     if (lag) game.el.style.setProperty('--rise0', `${lag}ms`);
     else if (deal) game.el.style.removeProperty('--rise0');
     setFx(s.prefs);
@@ -481,7 +495,9 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
 
     // Uncover first: a closing sheet gives the focus back to its opener. Cover last: a layer that opens takes the focus first.
     const sheetUp = s.ui.sheet !== null && s.ui.sheet !== 'over';
-    const stageUp = gated || (s.ui.sheet === 'over' && !!s.view?.ended);
+    const results = s.ui.sheet === 'over' && !!s.view?.ended;
+    const stageUp = gated || results;
+    game.el.classList.toggle('behind', results);
     const covered = sheetUp || stageUp || scanner.isOpen();
     const held = layers.some((l) => l.contains(document.activeElement));
     showScreen(current);
@@ -498,8 +514,13 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     if (covered) cover(top, true);
     if (sheetUp) for (const stage of [ready.el, over.el]) cover(stage, true);
     // What held the focus has closed, and what opened it is gone: the board has it.
+    // A key that changed the screen goes on with the new one's first step.
     const at = document.activeElement;
-    if (held && !covered && current === 'game' && (!at || at === document.body || at.closest('[inert]'))) game.focusBoard();
+    if (!covered && (!at || at === document.body || at.closest('[inert], [hidden]'))) {
+      const entry = turned && byKey() ? entries[current]() : null;
+      if (entry) focusOn(entry);
+      else if (held && current === 'game') game.focusBoard();
+    }
 
     syncHistory(now);
     wake.sync();
@@ -557,12 +578,16 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
         dropHold();
         render(app.getState());
       }
-      wasMine = twoPlayerTurn(app.getState());
-      poll ||= window.setInterval(() => {
-        const mine = twoPlayerTurn(app.getState());
-        if (mine && !wasMine) cueTurn();
-        wasMine = mine;
-      }, 1000);
+      const s = app.getState();
+      wasMine = twoPlayerTurn(s);
+      // Only a game with a friend, running or about to start, can bring a turn meanwhile.
+      if (s.role !== 'solo' && (s.session?.started || s.clock.startsAt !== null)) {
+        poll ||= window.setInterval(() => {
+          const mine = twoPlayerTurn(app.getState());
+          if (mine && !wasMine) cueTurn();
+          wasMine = mine;
+        }, 1000);
+      }
     } else {
       clearInterval(poll);
       poll = 0;

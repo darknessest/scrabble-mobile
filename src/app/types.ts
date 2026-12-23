@@ -44,7 +44,8 @@ export const NAME_MAX = 16;
 
 /** One resumable game on Home. */
 export interface SavedGame {
-  summary: string; // "Alex 142 · Sam 118": me first, then the friend
+  summary: string; // "142 : 118 · Sam", my score first; solo: "142"
+  spoken: string; // the same in full: "Alex 142, Sam 118"
   moves: number; // turns played; 0 = nothing to lose by replacing it
   ended: boolean; // only a game with a friend: its results (and the rematch) can still be opened
   savedAt: number; // ms since the epoch
@@ -136,6 +137,8 @@ export interface AppActions {
   accepts(input: string): 'room' | 'offer' | 'answer' | null;
   /** Host, before the start: back to the pair screen with the same invite (the link stays; a guest connecting opens the lobby). */
   showInvite(): void;
+  /** From the pair screen back to the board of a running game; the link being made goes on. */
+  showTable(): void;
   resume(kind: 'solo' | 'friend'): void;
   discardSaved(kind: 'solo' | 'friend'): void;
   leave(): void; // back to home; keeps the saved game

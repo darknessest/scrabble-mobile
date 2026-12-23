@@ -79,6 +79,8 @@ export function points(n: number): string {
   return `${num(n)} point${n === 1 ? '' : 's'}`;
 }
 
+export const tileCount = (n: number): string => `${n} tile${n === 1 ? '' : 's'}`;
+
 /**
  * The game is over and its scores include the leftover-tile adjustments. False while index.ts holds the results back after the
  * last word (it passes the pre-adjustment scores then): a winner's crown and the adjustments wait for this.

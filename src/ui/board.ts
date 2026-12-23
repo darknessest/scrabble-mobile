@@ -118,13 +118,17 @@ type Edge = 't' | 'r' | 'b' | 'l';
 
 /**
  * The last cell of the word through `at`, and the side of it that the word's badge and '+N' chip sit on: above an across word and
- * right of a down word, so they never cover the square the word grows into (turned back inside at the edge of the board).
+ * right of a down word. Where a letter stands there, or the board ends, the other side; and only then the square the word grows
+ * into. With letters all round it covers one.
  */
 function wordEnd(at: Spot, down: boolean, taken: (x: number, y: number) => boolean): { i: number; edge: Edge } {
   let { x, y } = at;
   if (down) while (y + 1 < N && taken(x, y + 1)) y++;
   else while (x + 1 < N && taken(x + 1, y)) x++;
-  return { i: y * N + x, edge: down ? (x === N - 1 ? 'l' : 'r') : y === 0 ? 'b' : 't' };
+  const beside: Record<Edge, Spot> = { t: { x, y: y - 1 }, r: { x: x + 1, y }, b: { x, y: y + 1 }, l: { x: x - 1, y } };
+  const sides: Edge[] = down ? ['r', 'l', 'b'] : ['t', 'b', 'r'];
+  const inside = sides.filter((e) => beside[e].x >= 0 && beside[e].x < N && beside[e].y >= 0 && beside[e].y < N);
+  return { i: y * N + x, edge: inside.find((e) => !taken(beside[e].x, beside[e].y)) ?? inside[0] };
 }
 
 /** Does the main word of these tiles read down? A single tile belongs to the longer of its two words, as in core/rules. */
@@ -422,7 +426,8 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
     bad = now;
     if (!word?.length) return badge.remove();
     // The badge sits at the end of the word and re-pops when it moves or its value changes.
-    const { i, edge } = wordEnd(word[word.length - 1], word.length > 1 && word[0].x === word[1].x, () => false);
+    const taken = (x: number, y: number) => !!s.view?.board[y]?.[x] || s.local.placements.some((p) => p.x === x && p.y === y);
+    const { i, edge } = wordEnd(word[word.length - 1], word.length > 1 && word[0].x === word[1].x, taken);
     const label = red ? '✕' : ev?.ok ? num(ev.score, true) : '';
     const moved = badge.parentElement !== cells[i].btn || badge.dataset.edge !== edge;
     if (moved) cells[i].btn.append(badge);

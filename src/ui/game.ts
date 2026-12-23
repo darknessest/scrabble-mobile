@@ -4,10 +4,10 @@ import { dictKeyFor } from '../dict/dictionary';
 import { createBoard, type FlightHooks, type Launch, type WordLook } from './board';
 import { createCursor } from './cursor';
 import { attr, byKey, h, icon, list, setIcon, show, text } from './dom';
-import { enableDrag } from './drag';
+import { enableDrag, enableTaps } from './drag';
 import type { UiEvent } from './events';
 import { createFlights } from './flight';
-import { entryKey, entryNodes, linkOver, mmss, nameOf, nextSecond, num, points, relink, scoreRows, seats, tallied } from './format';
+import { entryKey, entryNodes, linkOver, mmss, nameOf, nextSecond, num, points, relink, scoreRows, seats, tallied, tileCount } from './format';
 import { fx } from './fx';
 import type { IconName } from './icons';
 import { countTo, once, reduced, T } from './motion';
@@ -204,7 +204,7 @@ function playMode(s: AppState, { armed, look, away, rematch }: PlayContext): Pla
   if (l.awaitingHost) return { act: 'none', icon: 'hour', label: 'Play', aria: 'Sending move', disabled: true };
   if (l.exchange.active) {
     const n = l.exchange.tileIds.length;
-    return { act: 'exchange', icon: null, label: 'Exchange', pts: String(n), aria: `Exchange ${n} tiles`, disabled: n === 0 };
+    return { act: 'exchange', icon: null, label: 'Exchange', pts: String(n), aria: `Exchange ${tileCount(n)}`, disabled: n === 0 };
   }
   if (!live || l.placements.length === 0) return { act: 'play', icon: null, label: 'Play', aria: 'Play', disabled: true };
   if (s.role !== 'client') {
@@ -261,6 +261,8 @@ export interface GameApp {
   actions: AppActions;
   /** What the dock's own Rematch may agree to; undefined when the results have to show the rules first (see createGameOver). */
   rematchRules(s: AppState): ShownRules | undefined;
+  /** Reads a line out to screen readers. */
+  say(line: string): void;
 }
 
 export function createGame(app: GameApp): GameScreen {
@@ -287,8 +289,10 @@ export function createGame(app: GameApp): GameScreen {
   const hud = h('header', { class: 'hud' }, bag, me.el, mid, opp.el, menuBtn);
 
   // ---- side score sheet (landscape) ----
-  const histList = h('ol');
-  const hist = h('div', { class: 'hist', 'aria-label': 'Moves' }, histList);
+  const histList = h('ol', { 'aria-label': 'Moves' });
+  const hist = h('div', { class: 'hist' }, histList);
+  /** Words whose chip is still on its way to the score, by move number: the list keeps their place but does not give them away. */
+  const aloft = new Set<number>();
 
   // ---- board + rack ----
   // Score flights: the board launches the chips, flies them in this layer (a child of the screen, which is never transformed)
@@ -302,10 +306,13 @@ export function createGame(app: GameApp): GameScreen {
     },
     // Every plaque is told and only the one holding that seat counts: Leave clears the seats before its flights are settled.
     // With another word still in the air, the last-turn line shows the one that just landed.
-    landed: (f) =>
+    landed: (f) => {
       plaques.forEach((p, i) => {
         if (p.ticker.land(seatKey(f.session, f.player), f.score)) lastLine(app.getState(), i, f.moveNumber);
-      })
+      });
+      aloft.delete(f.moveNumber);
+      histList.querySelector(`[data-move="${f.moveNumber}"]`)?.classList.remove('aloft');
+    }
   };
   const board = createBoard((x, y) => {
     const s = app.getState();
@@ -349,10 +356,12 @@ export function createGame(app: GameApp): GameScreen {
     state: () => app.getState(),
     board,
     rack: rack.el,
+    dock: () => dock,
     covered: () => el.hidden || el.inert,
     put: (id, x, y, letter) => setDown(x, y, () => a.place(id, x, y, letter)),
     takeBack,
-    play: () => onPlay()
+    play: () => onPlay(),
+    missing: (letter) => app.say(`No ${letter}`)
   });
 
   // ---- dock: [exchange][pass] [play] [recall][shuffle], or folded: [⋯ or play][cancel, recall or shuffle] ----
@@ -390,6 +399,7 @@ export function createGame(app: GameApp): GameScreen {
     if (performance.now() - roleAt >= ROLE_GUARD) ROLES[role].run();
   }, ' side');
   const dock = h('div', { class: 'dock' }, swap, pass, play, recall, shuffle, more, side);
+  enableTaps(dock);
 
   function setMore(open: boolean): void {
     pop.hidden = !open;
@@ -397,6 +407,9 @@ export function createGame(app: GameApp): GameScreen {
   }
   document.addEventListener('pointerdown', (e) => {
     if (!pop.hidden && e.target instanceof Node && !more.contains(e.target)) setMore(false);
+  });
+  more.addEventListener('focusout', (e) => {
+    if (e.relatedTarget instanceof Node && !more.contains(e.relatedTarget)) setMore(false);
   });
 
   const el = h('main', { class: 'screen game', 'aria-label': 'Game' }, hud, hist, board.zone, rack.el, dock, flights.layer);
@@ -445,6 +458,7 @@ export function createGame(app: GameApp): GameScreen {
     const timer = window.setTimeout(() => (disarm(), refresh()), ARM_MS);
     armed = { at: performance.now(), timer, turn: turnKey(s), move: s.view?.moveNumber ?? 0 };
     refresh();
+    app.say(`${face(s).aria}. Press again`);
   }
   function disarm(): boolean {
     if (!armed) return false;
@@ -462,6 +476,7 @@ export function createGame(app: GameApp): GameScreen {
     if (disarm()) refresh();
   }
   function onPass(): void {
+    cursor.clear();
     if (armed) confirmPass();
     else arm();
   }
@@ -537,8 +552,8 @@ export function createGame(app: GameApp): GameScreen {
     board.shake();
   }
 
-  /** What the big button does as drawn last, and since when. */
-  const shown = { act: 'none' as Act, at: -Infinity };
+  /** What the big button does as drawn last, in which turn, and from when on it answers a tap. */
+  const shown = { act: 'none' as Act, turn: '', from: -Infinity };
   const face = (s: AppState): PlayMode => {
     const wish = !!s.view?.ended && !!s.opponent && !!s.session?.rematch[s.opponent] && !(s.me && s.session.rematch[s.me]);
     // The host's next game needs its dictionary: while a changed one comes in, the results show that.
@@ -551,7 +566,7 @@ export function createGame(app: GameApp): GameScreen {
     const s = app.getState();
     const m = face(s);
     // The game may have moved on since the button was drawn, or the tap was meant for what it did a moment ago.
-    if (m.disabled || m.act !== shown.act || performance.now() - shown.at < MODE_GUARD) return;
+    if (m.disabled || m.act !== shown.act || performance.now() < shown.from) return;
     cursor.clear();
     switch (m.act) {
       case 'pass':
@@ -580,6 +595,8 @@ export function createGame(app: GameApp): GameScreen {
   }
 
   function toggleExchange(): void {
+    const s = app.getState();
+    if (!s.local.exchange.active && !canAct(s)) return;
     interact();
     cursor.clear();
     const n = app.getState().local.placements.length;
@@ -760,7 +777,7 @@ export function createGame(app: GameApp): GameScreen {
     const started = s.session?.started ?? false;
     const n = v?.bagCount ?? 0;
     text(bagCount, String(v?.bagCount ?? ''));
-    attr(bag, 'aria-label', `${n} tiles in bag. Show unseen tiles`);
+    attr(bag, 'aria-label', `${tileCount(n)} in bag. Show unseen tiles`);
     bag.disabled = !v;
     const solo = s.role === 'solo';
     hud.classList.toggle('solo', solo);
@@ -812,7 +829,9 @@ export function createGame(app: GameApp): GameScreen {
     // The leftover tiles come last, once they are in the scores.
     const adj = v?.ended && tallied(v) ? cols.map((id) => v.ended?.adjustments[id] ?? 0) : [];
     list(histList, `${cols.join()}:${v?.history.length ?? 0}:${v?.sessionId ?? ''}:${adj.join()}`, () => [
-      ...rows.map((r) => h('li', {}, ...r.map((e) => h('span', {}, ...entryNodes(e))))),
+      ...rows.map((r) =>
+        h('li', {}, ...r.map((e) => h('span', { 'data-move': e && e.moveNumber, class: e && aloft.has(e.moveNumber) && 'aloft' }, ...entryNodes(e))))
+      ),
       ...(adj.some(Boolean) ? [h('li', {}, ...adj.map((n) => h('span', {}, icon('rack', 'ico sm'), h('span', {}, num(n, true)))))] : [])
     ]);
   }
@@ -827,16 +846,19 @@ export function createGame(app: GameApp): GameScreen {
 
     const m = face(s);
     if (m.act !== shown.act) {
+      // My turn has come and the word I planned can go: the button did nothing before, so no earlier tap can be meant for that.
+      const planned = shown.act === 'none' && m.act === 'play' && shown.turn !== turnKey(s);
       shown.act = m.act;
-      shown.at = performance.now();
+      shown.from = planned ? 0 : performance.now() + MODE_GUARD;
       once(playLabel, 'fresh', T.fast + 300, 'fade');
     }
+    shown.turn = turnKey(s);
     // Nothing to play on my own turn: the button (folded: ⋯ in its place) wears a thin gold ring, so it never looks like waiting.
     const idle = act && !armed && !ex && l.placements.length === 0;
     const mine = idle && cue.lit !== '';
     const cls = ['play', m.look, m.off && 'off', m.pts && 'two', mine && 'mine'];
     attr(play, 'class', cls.filter(Boolean).join(' '));
-    // Both keep the focus while they have nothing to do, so they are never disabled in earnest.
+    // The dock's buttons keep the focus while they have nothing to do, so they are never disabled in earnest.
     attr(play, 'aria-disabled', m.disabled ? 'true' : null);
     attr(play, 'aria-label', m.aria);
     play.style.setProperty('--loaded', String(m.loaded ?? 0));
@@ -854,15 +876,14 @@ export function createGame(app: GameApp): GameScreen {
     dock.classList.toggle('idle', idle);
     for (const b of [pass, recall, shuffle]) show(b, !ex);
 
-    // Exchange with a short bag stays tappable (the store's toast says why) but looks off; off-turn it is truly disabled.
+    // Exchange with a short bag looks off too, but a tap makes the store's toast say why.
     const short = !ex && act && (v?.bagCount ?? 0) < 7;
-    swap.disabled = !(ex || act);
-    attr(swap, 'aria-disabled', short ? 'true' : null);
+    attr(swap, 'aria-disabled', short || !(ex || act) ? 'true' : null);
     setIcon(swap.firstElementChild as SVGSVGElement, ex ? 'x' : 'swap');
     attr(swap, 'aria-label', ex ? 'Cancel exchange' : 'Exchange tiles');
-    pass.disabled = !act;
+    attr(pass, 'aria-disabled', act ? null : 'true');
     pass.classList.toggle('on', !!armed);
-    attr(pass, 'aria-label', armed ? 'Confirm pass' : 'Pass turn');
+    attr(pass, 'aria-label', armed ? m.aria : 'Pass turn');
     attr(recall, 'aria-disabled', l.placements.length ? null : 'true');
     shuffle.disabled = (v?.rack.length ?? 0) < 2;
 
@@ -1023,6 +1044,7 @@ export function createGame(app: GameApp): GameScreen {
       drawn = s;
       // The board first: the plaques need to know which of them a chip is flying to before they count up.
       const launched = board.update(s, ev);
+      for (const f of launched) aloft.add(f.moveNumber);
       cursor.update(s);
       updateHud(s, ev, launched);
       followTurn(s, ev, launched);

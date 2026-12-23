@@ -45,33 +45,44 @@ never re-rendered (an incoming state must not close an open picker).
 - **Home**: resume strips, `[avatar][name][EN|RU tiles]`, the Solo / Host / Join tiles on the rack's own wooden ledge, then the
   rules line `[timer][min word]` plus `[RU words]` when RU is chosen. Choosing a value writes prefs at once. Solo is one tap and the
   rules are in view the whole time. A cold start sets the three tiles down once, as the rack does.
-  - **Two games can wait**: one solo, one with a friend, each with its strip (side by side in landscape). Starting one kind never
-    touches the other. A finished game with a friend stays for 30 minutes as "Results", so a rematch can still happen. A solo
-    game without a single turn played is not offered: Solo simply deals a new one.
+  - **Two games can wait**: one solo, one with a friend, each with its strip (side by side in landscape): the score, mine first,
+    then the friend's name, so that only a long name is ever cut off. Starting one kind never touches the other. A finished game
+    with a friend stays for 30 minutes as "Results", so a rematch can still happen. A solo game without a single turn played is not
+    offered: Solo simply deals a new one.
   - **Nothing is lost by accident**: Solo or Host over an unfinished game of that kind, and the x on its strip, ask once in place
     ("New game?", "Remove?"), with a line running down 3 s; the second tap counts after 350 ms; any other tap disarms. The same
-    idea as Pass. Nothing is asked when no move was played or the game is over.
+    idea as Pass. Nothing is asked when no move was played or the game is over. Tiles laid down but not played yet, and the order of
+    the rack, come back with the game. With the game open in two tabs or windows, the one that is further is kept, whichever closes
+    last. A save that fails is said once ("Game not saved").
   - The best solo score for the chosen tile set and minimum length stands under "Solo", with a star.
   - A tile set whose dictionary failed, or is missing while offline, wears a red ring; a tap on the chosen one downloads it.
-- **Join**: a Scan tile and a code field: one real `<input>` over six wells in which the characters land as tiles. `O` reads as
-  0, `I` and `L` as 1, spaces and hyphens do not count, anything else is refused with a shake. The sixth character joins after
-  180 ms; a tap on a filled tile marks it for replacement (a corrected code waits 700 ms). The paste button and a pasted link or
-  code join at once; text that is no code changes nothing and says "Check the code".
+- **Join**: a Scan tile and a code field: one real `<input>` over six wells in which the characters land as tiles. `O` reads as 0,
+  `I` and `L` as 1, spaces and hyphens do not count, anything else is refused with a shake and named ("No U in codes"). The sixth
+  character joins after 180 ms, also when one key too many follows it; a tap on a filled tile marks it for replacement (a corrected
+  code waits 700 ms). The paste button and a pasted link or code join at once; text that is no code changes nothing and says "Check
+  the code".
 - **Camera**: foreign QR codes are ignored and it keeps looking; a hit closes the frame on the code, shows a gold check for 220 ms,
-  then acts. Refused or missing, it closes by itself, says why, and puts the focus in the code field.
-- **Pair screen**: the QR as large as the screen allows, the code as tiles (a tap copies the link; the dash turns into a check), and
-  a gold "Send" where the device can share. One status line and the next step under it: "Friend found…" with a check over the QR;
-  "No game here yet", after 6 s with "Change code"; "No internet" with everything dimmed, the Same Wi-Fi tab ringed once for the
-  host and "Scan" for the guest; "Game is full" with "Host" and "Change code" side by side, because the code was mistyped as
-  likely as not; a failed link with "Retry". The method never switches by itself.
-  Same Wi-Fi shows two phones and an arrow the way the next code goes. No rules chips here.
+  then acts. Refused or missing, it closes by itself, says why, and puts the focus in the code field. It also closes with the screen
+  it was opened on (the game coming back behind it) and when the page goes to the background.
+- **Pair screen**: the QR as large as the screen allows, the code as tiles (a tap copies the link; the dash turns into a check),
+  and a gold "Send" where the device can share. One status line and the next step under it: "Friend found…" with a check over the
+  QR; "No game here yet", after 6 s with "Change code"; "No internet" with everything dimmed, the Same Wi-Fi tab ringed once for
+  the host and "Scan" for the guest; "Game is full" with "Host" and "Change code" side by side, because the code was mistyped as
+  likely as not (Host asks "New game?" first when a game with a friend is unfinished); a failed link with "Retry". The method never
+  switches by itself, and a room is kept without internet: the friend waits in it. Same Wi-Fi shows two phones and an arrow the way
+  the next code goes; a code whose link has failed is no longer shown. A guest who needs a new one may scan the host's room code as
+  well. No rules chips here. In a running game Back leads to its board.
+- **My own link** (the chat with the friend is a natural way back): the host's own invite, and the room of a game I already play in,
+  open that invite or game again instead of knocking at the door as somebody new. So does a guest's reload while the host is away.
 - **Ready gate (lobby)**: avatars · ring · avatars, then the rules line (tile set, timer, min word), then Ready, then the status
   line, which always keeps its line so nothing moves. My Ready draws the left half of the ring, theirs the right; the 3-2-1 drains
   it. The scoreboard behind stays hidden until Go. The host edits every chip until the countdown starts (`setSessionSettings`); the
   guest sees them read-only (no chevrons). A change clears both Ready marks; on the guest the changed chip flashes gold (600 ms), a
   soft tick plays and an aria-live region announces it. No toast. Chips lock during the 3-2-1. Each player can tap their own name
   to edit it inline; an empty one asks for a name but never blocks Ready.
-  - The friend dropped: their avatar fades, "Waiting for <name>…", and the host gets a button back to the invite.
+  - The friend dropped: their avatar fades, "Waiting for <name>…", and the host gets a button back to the invite (on the same Wi-Fi
+    "New code", since the old one is used up).
+  - Another guest in the seat has not agreed to anything: the Ready mark of the one before goes. A short reconnect keeps it.
   - The friend left: the guest reads "<name> left" with Home; the host is back at the invite with the same room and a toast,
     which goes as soon as a friend is connected again (in a running game too).
   - The link gave up (the seat was taken from another device): the reason, and "Retry".
@@ -96,21 +107,24 @@ game remembers. `markRematch` builds the next game from `session.settings`.
 ## 2. The table
 
 - **Tiles go where the finger goes** (`ui/drag.ts`). A touch turns into a drag after 10 px, a mouse or pen after 6. The tile rises
-  above the finger only as far as the finger has moved up (or away from the rack), so a level drag sorts the rack. A drag of less
-  than 14 px and 250 ms that ends where it began is the tap it was meant to be. A tap counts when the finger lifts, not with the
-  browser's late click, so two thumbs work at once. The floating tile's ring takes the colour of the square under it.
+  above the finger only as far as the finger has moved up (or away from the rack), so a level drag sorts the rack. Near the lower
+  edge of the screen it comes down to the finger, so in landscape the board's last row can be reached. A drag of less than 14 px
+  and 250 ms that ends where it began is the tap it was meant to be. A tap counts when the finger lifts, not with the browser's
+  late click, so two thumbs work at once, on the dock too: Play waits up to 150 ms for the thumb still on the last letter. The
+  floating tile's ring takes the colour of the square under it.
 - **The rack parts** where a dragged tile would land, and every tile has a way home: whatever takes it off the board (Recall, a
   swap, exchange mode, a square the friend took), it glides back to its slot.
 - **Swapping**: a tile dropped or tapped onto my own pending tile takes its place; one pending tile dragged onto another trades
   places. Committed tiles refuse.
 - **Typing cursor** (`ui/cursor.ts`): a tap on an empty square sets it, another turns it down, a third clears it. Rack tiles tapped
-  from then on go down one after another. On a keyboard: letters place tiles (a blank stands in for a missing one), arrows move,
-  Space turns, Backspace takes back, Enter plays, Escape clears the cursor, then an armed Pass, exchange mode, the selection, and
-  at last the word.
+  from then on go down one after another; it stays when the turn comes in the middle of a planned word. On a keyboard: letters
+  place tiles (a blank stands in for a missing one), arrows move, Space turns, Backspace takes back, Enter plays, Escape clears the
+  cursor, then an armed Pass, exchange mode, the selection, and at last the word.
 - **A word in progress is not an error.** Gold ring: being placed. Green ring and `+N`: checked and fine. Gold `+N`: legal, but
   there is no dictionary to look it up in. Red ring on the whole word with a cross: not in the dictionary, shown only after 700 ms
   without another tile. Play is muted while the word is unfinished but answers a tap: red tiles, a shake and the reason, until the
-  next tile. Badge and `+N` chip sit above an across word and right of a down word, never on the square it grows into.
+  next tile. Badge and `+N` chip sit above an across word and right of a down word; where a letter stands there they take the other
+  side, so they never hide one, and the square the word grows into only when both are taken.
 - **Planning**: tiles placed during the friend's turn stay when the turn changes, unless one of their squares was taken (then the
   whole word comes home). They are judged like any other word.
 - **Whose turn**: while I wait my tiles are a little dimmer. When my turn comes, after the friend's score has landed, light
@@ -128,7 +142,8 @@ game remembers. `markRematch` builds the next game from `session.settings`.
   turn. After the end a crown stands before the winner's name and the landscape list ends with the leftover tiles.
 - **Dock**: `[Exchange][Pass] [PLAY +24] [Recall][Shuffle]`. Exchange mode clears it to `[x][Exchange 2]`. Folded there are two
   buttons that follow the state: Play (or ⋯ with Exchange and Pass while nothing is placed), and Cancel, Recall or Shuffle. After a
-  button changes what it does, it ignores taps for a moment (Play 350 ms, the folded right one 250 ms).
+  button changes what it does, it ignores taps for a moment (Play 350 ms, the folded right one 250 ms), except when my turn arrives
+  with a planned word on the board: Play answers at once. Off turn the buttons are only greyed, so a keyboard's focus stays put.
 - **The big button always offers the next step**: Play, the friend's name while waiting, "Pass?", "Exchange N", "Results", the
   friend's "Rematch" (when I have seen the rules it is for), "Retry" or a progress bar for the dictionary, and for the link: nothing
   for the first 1.5 s (no sound or announcement either), then a spinner with the friend's name, after 15 s "Retry", on the same
@@ -136,9 +151,10 @@ game remembers. `markRematch` builds the next game from `session.settings`.
 - **The last word is seen before the results**: they wait until its score has landed (1.8 s after my word, 2.1 s after the friend's,
   1.1 s without a flight, 0.8 s after a pass). Any tap or key opens them at once and does nothing else.
 - **Results**: who won, each player's score with the leftover tiles and their best word, the series ("2 : 1"), the game time, the
-  rules, Rematch and Board, and an arrow home. The loser sees the crown over the winner's column. The friend's wish for a rematch
-  shows as a check by their name and a ring around the button; their absence as the unlink icon. Solo celebrates a new best score
-  (per tile set and minimum length) and otherwise says which one stands.
+  rules, Rematch and Board, and an arrow home. Only the board shows behind them: scoreboard, list, rack and dock step back. The
+  loser sees the crown over the winner's column. The friend's wish for a rematch shows as a check by their name and a ring around
+  the button; their absence as the unlink icon. Solo celebrates a new best score (per tile set and minimum length) as "New best"
+  and otherwise says which one stands.
 - **First game**: after 4 s without input the middle tile leans toward the star and back, once per game, in at most three games,
   never again after the first tile placed, and never with reduced motion.
 
@@ -148,21 +164,22 @@ Timing tokens live in `src/ui/motion.ts` (`T`) and CSS custom properties: ease-o
 `cubic-bezier(.4,0,1,1)`, fly `cubic-bezier(.45,0,.2,1)`. Everything is transform/opacity only, 120–320 ms (the score flight
 560 ms), never blocks input, and animates individual `translate` / `scale` properties so the existing transforms on `.rt.sel`,
 `.rt.x`, `.tile.pend` and `.fly` keep working. One-shot classes remove themselves on `animationend` or a timeout fallback. Under
-reduced motion, movement becomes a 120 ms opacity fade (durations of 1 ms keep `animationend` firing); infinite pulses become
-static; the spinner keeps spinning. While nothing moves nothing runs: the clocks wake the page once a second.
+reduced motion, movement becomes a 120 ms opacity fade (durations of 1 ms keep `animationend` firing), and the shake of a refusal a
+blink; infinite pulses become static; the spinner keeps spinning. While nothing moves nothing runs: the clocks wake the page once
+a second.
 
 | Moment | Motion |
 | --- | --- |
-| Hand dealt (start, Go, rematch) / refill after a move or exchange | New tiles are set down on the ledge from 16 px above it, 200 ms with a small overshoot, 45 ms stagger. Refill animates only new ids and waits for my word to stamp (and its bingo), so it lands with its own deal cue. At Go and on a rematch the deal starts 120 ms after the stage begins to leave. Resume deals silently. |
+| Hand dealt (start, Go, rematch) / refill after a move or exchange | New tiles are set down on the ledge from 16 px above it, 200 ms with a small overshoot, 45 ms stagger. Refill animates only new ids and waits for my word to stamp (and its bingo), so it lands with its own deal cue. At Go, on a rematch and when the game screen has just been opened the deal starts 120 ms later, once the table can be seen. Resume deals silently. |
 | Tile lands (tap, drop, move) | Scale 1.12 → 1 into the pending lift, 130 ms. A dropped tile glides into the target cell (~140 ms) instead of vanishing; an invalid drop glides back to its source (180 ms). |
 | Drag over the board | The floating tile eases toward cell size so the neighbourhood stays visible; the target square keeps its premium colour and gets a gold ring outside it. |
 | Drag over the rack | The tiles between source and target slide by one slot, 120 ms; the slot it would take is ringed. The drop itself moves nothing. |
 | Shuffle / reorder | FLIP glide to new slots, 220 ms; shuffle adds a 0–30 ms random delay per tile. Cancelled on pointerdown; skipped while a tile is lifted. |
 | Tiles going home (Recall, a swap, a taken square) | Glide from their board cells into their rack slots, 200 ms, 25 ms stagger. |
-| My exchange | The picked tiles sink behind the ledge, 180 ms, 25 ms stagger; the rest close up and the new ones are set down. |
+| My exchange | The picked tiles sink behind the ledge, 180 ms, 25 ms stagger; the rest close up 130 ms after the last of them has started, so no two lie on each other, and the new ones are set down (290 ms). |
 | Your move accepted | Tiles stamp (1 → 1.05 → 1, 150 ms, 35 ms stagger in reading order) and take the last-move face. |
 | Opponent's move | Tiles drop in (scale 1.2 → 1, opacity from 0 or from the ghost's), 180 ms, 60 ms stagger. |
-| Score | A `+N` chip pops at the end of the word (120 ms). With **Score flight** on (the default) it holds there to be read (200 ms), then flies to the scorer's plaque score (my word to mine, the opponent's to theirs) in 560 ms: on the way it swells so its digits are 20 px (at most twice their size) between 30 % and 70 % of the flight, draws in to 70 % of the score's height and dissolves into it over the last 120 ms. The plaque counts up (380 ms) and bumps, and its last-turn line changes, as the chip lands, not before: about 1.3–1.55 s from stamp to bump for my words, about 1.7 s for a seven-tile word of the opponent's. Catching up on several moves (a phone that was asleep), each player's newest word flies, 160 ms apart in the order played, and carries the plaque to its full score; earlier words appear together, within a seven-tile word's time, without a chip. The chip flies as a copy in a fixed layer above the board and plaques (no pointer events, measured at flight start); a hidden tab, a resize or rotation mid-flight, reduced motion switched on, a sheet, leaving the game or a new game lands every flight at once. With the switch off or under reduced motion: the chip rises in place and fades (≈800 ms; reduced motion: still, then fades) and the plaque counts up at once. Screen readers get the final value at once. Bingo: gold chip (in flight too) plus a light sheen across the seven tiles. No overlay text, no confetti, no sound of its own. |
+| Score | A `+N` chip pops at the end of the word (120 ms). With **Score flight** on (the default) it holds there to be read (200 ms), then flies to the scorer's plaque score (my word to mine, the opponent's to theirs) in 560 ms: on the way it swells so its digits are 20 px (at most twice their size) between 30 % and 70 % of the flight, draws in to 70 % of the score's height and dissolves into it over the last 120 ms. The plaque counts up (380 ms) and bumps, its last-turn line changes, and the word appears in the landscape list, as the chip lands, not before: about 1.3–1.55 s from stamp to bump for my words, about 1.7 s for a seven-tile word of the opponent's. Catching up on several moves (a phone that was asleep), each player's newest word flies, 160 ms apart in the order played, and carries the plaque to its full score; earlier words appear together, within a seven-tile word's time, without a chip. The chip flies as a copy in a fixed layer above the board and plaques (no pointer events, measured at flight start); a hidden tab, a resize or rotation mid-flight, reduced motion switched on, a sheet, leaving the game or a new game lands every flight at once. With the switch off or under reduced motion: the chip rises in place and fades (≈800 ms; reduced motion: still, then fades) and the plaque counts up at once. Screen readers get the final value at once. Bingo: gold chip (in flight too) plus a light sheen across the seven tiles. No overlay text, no confetti, no sound of its own. |
 | Live score badge | Re-pops when its value changes while building a word. |
 | Invalid Play | Pending tiles shake (±3 px, 280 ms). |
 | My turn arrives | 120 ms after the friend's chip has landed (200 ms after a pass or without a flight): light returns to the rack (220 ms), the ledge's lip grows from its middle (320 ms), the tiles hop 6 px in order (260 ms, 30 ms stagger). Reduced motion: light and lip switch. |
@@ -207,15 +224,19 @@ static; the spinner keeps spinning. While nothing moves nothing runs: the clocks
   disarms, and a tap that crosses the clock's zero never passes twice.
 - **Exchange explains itself**: with fewer than 7 tiles in the bag it is dimmed but tappable and says why.
 - **Toasts never sit on the squares in play**: they float in the free felt above the names where there are 48 px of it, else just
-  inside the board's top edge, letting taps through. A move error goes away with the next tile or turn.
+  inside the board's top edge (the bottom one while my own tiles lie at the top), letting taps through. A move error goes away with
+  the next tile or turn, and everything said about a game with that game.
 - **Keep the screen awake** (Screen Wake Lock) while a game is in progress and visible, and while the host shows the invite QR.
   Two-player games hold it while connected; solo releases it after 5 idle minutes and takes it again on the next touch.
-- **Back does what the arrow does**: it closes the camera, a sheet or Join, leaves pairing and the lobby, and opens the Menu over a
-  game. Chrome on Android may skip an entry pushed without a tap, so two quick Backs can leave the app; the game is saved.
+- **Back does what the arrow does**: it closes the camera, a sheet or Join, leaves pairing (to the board of a running game, else
+  home) and the lobby, and opens the Menu over a game. Chrome on Android may skip an entry pushed without a tap, so two quick Backs
+  can leave the app; the game is saved.
 - **Your-turn cue in a hidden tab**: title gets a leading "● " and `setAppBadge(1)` in installed apps; cleared on return.
 - **Screen readers** hear moves, turns, drawn tiles, the word in progress, the connection and the last 30 and 10 seconds from one
-  polite live region. What lies under a stage or a sheet is `inert`. After a key press focus goes to the first control and comes
-  back to where it was; after a touch no ring appears (typing on a phone's own keyboard is not such a key press).
+  polite live region, and what the second press of an armed button does ("Remove? Press again to delete the saved game"). What lies
+  under a stage or a sheet is `inert`. After a key press focus goes to the first control (on Home to the button used last, on the
+  pair screen to the room code) and comes back to where it was; after a touch no ring appears (typing on a phone's own keyboard is
+  not such a key press).
 - **Text size**: sheets, toasts and Home follow the system's (iOS, up to 1.35×). Board, dock and scoreboard fill the screen as they
   are. **More contrast** and Windows' forced colours have their own rules (`ui/contrast.css`).
 - **App icon and launch**: an ivory A on felt, drawn from `scripts/icon.svg` (see `scripts/README.md`), and launch images in

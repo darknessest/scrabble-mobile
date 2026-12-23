@@ -55,7 +55,7 @@ const visible = () => typeof document === 'undefined' || document.visibilityStat
 const shift = (hits: Hit[], after: number): Hit[] => (after > 0 ? hits.map((h) => ({ ...h, at: (h.at ?? 0) + after })) : hits);
 const revealSeconds = (n: number) => (T.stagger.reveal * (Math.max(1, n) - 1) + T.dur.reveal) / 1000;
 const BINGO_SECONDS = 0.24 + 0.3; // four notes 80 ms apart, then let the last ring a little
-const EXCHANGE_SECONDS = 0.16;
+const EXCHANGE_SECONDS = 0.29; // the swapped tiles are gone, and the rest have closed up
 
 /** Short discrete pulses only (Apple HIG / Material): nothing on pick, shuffle, rack or chrome taps. */
 function pattern(name: FxName, opts: FxOptions, firstLow: boolean): number | number[] | null {

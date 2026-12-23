@@ -6,7 +6,7 @@ import { errorText } from '../app/errors';
 import { dictKeyFor } from '../dict/dictionary';
 import { h } from './dom';
 import type { UiEvent } from './events';
-import { nameOf, points } from './format';
+import { nameOf, points, tileCount } from './format';
 
 /** The word is judged aloud once no tile has moved for this long (ms). */
 const QUIET_MS = 500;
@@ -21,6 +21,8 @@ export interface Announcer {
   update(s: AppState, ev: UiEvent[]): void;
   /** Follows my turn's clock; called with the frames that draw it. */
   tick(s: AppState, now: number): void;
+  /** Says a line of its own: what the next press of an armed button does, a letter I do not hold. */
+  say(line: string): void;
 }
 
 /** The turns that were just played, then my new tiles, then whose turn it is. Same words as the store's toasts (see update). */
@@ -33,12 +35,12 @@ function sentences(s: AppState, ev: UiEvent[]): (string | null)[] {
   return [
     ...turns.map((e, i) => {
       const who = e.by === 'me' ? 'You' : nameOf(s, e.player);
-      if (e.t === 'exchange') return e.by === 'me' ? `You swapped ${e.count} tiles` : `${who} swapped ${e.count}`;
+      if (e.t === 'exchange') return e.by === 'me' ? `You swapped ${tileCount(e.count)}` : `${who} swapped ${e.count}`;
       if (e.t === 'pass') return !e.timeout ? `${who} passed` : e.by === 'me' ? "Time's up: turn passed" : `${who} ran out of time`;
       const entry = entries[i];
       return `${who} played ${entry?.type === 'move' ? entry.words[0] : 'a word'}, ${points(e.score)}${e.bingo ? ', bingo' : ''}`;
     }),
-    ...ev.map((e) => (e.t === 'draw' ? `You drew ${e.ids.length} tile${e.ids.length === 1 ? '' : 's'}` : null)),
+    ...ev.map((e) => (e.t === 'draw' ? `You drew ${tileCount(e.ids.length)}` : null)),
     ...ev.map((e) => {
       switch (e.t) {
         case 'turn':
@@ -89,6 +91,7 @@ export function createAnnouncer(): Announcer {
 
   return {
     el,
+    say: (line) => say(line),
     update(s, ev) {
       state = s;
       // A toast of this render is read out on its own.

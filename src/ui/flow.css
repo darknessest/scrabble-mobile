@@ -70,9 +70,11 @@ details[open] > summary .chev { transform: rotate(180deg); }
 .kv { margin: 0 0 6px; padding: 0; font-size: calc(13px * var(--fs, 1)); }
 .kv > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; padding: 10px 2px; border-top: 1px dashed var(--rule); align-items: start; }
 .kv dt { color: var(--paper-2); font-weight: 650; line-height: 32px; }
-.kv dd { margin: 0; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; min-height: 32px; min-width: 0; }
+.kv dd { margin: 0; display: flex; flex-wrap: wrap; gap: 12px 10px; align-items: center; min-height: 32px; min-width: 0; }
 .kv .muted { color: var(--paper-2); }
-.mini { min-height: 32px; padding: 0 10px; border-radius: 8px; background: rgba(42, 29, 16, 0.07); font-size: calc(13px * var(--fs, 1)); font-weight: 700; display: inline-flex; align-items: center; gap: 6px; }
+/* Small to look at, 44 px to touch. */
+.mini::after { content: ''; position: absolute; inset: -6px 0; }
+.mini { position: relative; min-height: 32px; padding: 0 10px; border-radius: 8px; background: rgba(42, 29, 16, 0.07); font-size: calc(13px * var(--fs, 1)); font-weight: 700; display: inline-flex; align-items: center; gap: 6px; }
 .mini.gold { background: var(--gold); color: var(--gold-ink); }
 .mini.bad { color: var(--bad); }
 .okc { color: var(--ok); font-weight: 700; }
@@ -86,6 +88,7 @@ details[open] > summary .chev { transform: rotate(180deg); }
   background: linear-gradient(var(--tile), var(--tile-2)); box-shadow: inset 0 -3px 0 var(--tile-edge), 0 1px 2px rgba(40, 20, 5, 0.3);
 }
 .letters .lt:active { transform: translateY(1px); }
+.letters .lt:focus-visible { box-shadow: 0 0 0 6px var(--gold-ink); }
 /* The word so far, with the blank's place in gold. */
 .bt { display: flex; align-items: center; gap: 3px; min-width: 0; }
 .bt .lt { width: 28px; min-height: 28px; border-radius: 5px; font-size: 16px; box-shadow: inset 0 -2px 0 var(--tile-edge); }
@@ -158,11 +161,11 @@ details[open] > summary .chev { transform: rotate(180deg); }
 .resume .go > span:last-child { min-width: 0; }
 .resume .gb { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--gold); color: var(--gold-ink); flex: none; }
 .resume b { display: block; font-size: calc(16px * var(--fs, 1)); }
-.resume small { display: block; color: var(--ink-2); font-size: calc(13px * var(--fs, 1)); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.resume small { display: block; color: #c6d9cd; font-size: calc(13px * var(--fs, 1)); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Asking before a saved game goes: the x widens to a paper pill, a mode tile turns gold. The 2 px line runs down the 3 s it waits. */
 .resume .rm.armed { width: auto; padding: 0 14px; border-radius: 22px; background: var(--paper); color: var(--bad); font-weight: 800; transform-origin: right center; animation: rmIn 160ms var(--ease-out); }
 @keyframes rmIn { from { scale: 0.5; opacity: 0; } }
-.rm.armed::after, .mode.armed::after {
+.rm.armed::after, .mode.armed::after, .bigbtn.armed::after {
   content: ''; position: absolute; left: 24%; right: 24%; bottom: 7px; height: 2px; border-radius: 1px; background: currentColor; opacity: 0.5;
   animation: askTimer 3s linear forwards;
 }
@@ -170,16 +173,16 @@ details[open] > summary .chev { transform: rotate(180deg); }
 .who { display: flex; align-items: center; gap: 12px; }
 .who input {
   flex: 1; min-width: 0; height: 48px; background: none; border: 0; border-bottom: 2px solid rgba(243, 236, 218, 0.3); border-radius: 0;
-  font-size: calc(22px * var(--fs, 1)); font-weight: 750; padding: 0 2px; outline: none; -webkit-user-select: text; user-select: text;
+  font-size: calc(22px * var(--fs, 1)); font-weight: 750; padding: 0 2px; outline: none; text-overflow: ellipsis; -webkit-user-select: text; user-select: text;
 }
 .who input:focus { border-bottom-color: var(--gold); }
 .who input::placeholder { color: rgba(185, 207, 194, 0.8); }
 .langwrap { position: relative; }
 .lang { display: flex; gap: 6px; }
 .lang button { width: 48px; height: 48px; border-radius: 9px; font-weight: 800; font-size: calc(15px * var(--fs, 1)); color: var(--ink-2); box-shadow: inset 0 0 0 1.5px rgba(243, 236, 218, 0.28); }
-.lang button[aria-checked='true'] { color: var(--tile-ink); background: linear-gradient(var(--tile), var(--tile-2)); box-shadow: inset 0 -3px 0 var(--tile-edge); }
+.lang button[aria-pressed='true'] { color: var(--tile-ink); background: linear-gradient(var(--tile), var(--tile-2)); box-shadow: inset 0 -3px 0 var(--tile-edge); }
 .lang button.derr { box-shadow: 0 0 0 2px #e0675c; }
-.lang button.derr[aria-checked='true'] { box-shadow: inset 0 -3px 0 var(--tile-edge), 0 0 0 2px #e0675c; }
+.lang button.derr[aria-pressed='true'] { box-shadow: inset 0 -3px 0 var(--tile-edge), 0 0 0 2px #e0675c; }
 .progress { position: absolute; left: 0; right: 0; bottom: -8px; height: 3px; border-radius: 2px; background: rgba(243, 236, 218, 0.15); overflow: hidden; }
 .progress .bar { display: block; height: 100%; width: 0; background: var(--gold); transition: width 0.2s; }
 /* Three tiles on the rack's own ledge. */
@@ -203,8 +206,10 @@ details[open] > summary .chev { transform: rotate(180deg); }
 .mode .best .ico { width: 14px; height: 14px; stroke-width: 2; }
 .mode.armed .best { visibility: hidden; }
 .seg { display: inline-flex; padding: 3px; border-radius: 12px; background: rgba(0, 0, 0, 0.22); gap: 2px; }
-.seg button { min-width: 44px; height: 38px; padding: 0 12px; border-radius: 9px; font-weight: 700; color: var(--ink-2); display: inline-flex; align-items: center; gap: 6px; }
-.seg button[aria-checked='true'], .seg button[aria-selected='true'] { background: var(--ink); color: var(--tile-ink); }
+/* The control is 44 px high, and all of it takes the tap. */
+.seg button::before { content: ''; position: absolute; inset: -3px -1px; }
+.seg button { position: relative; min-width: 44px; height: 38px; padding: 0 12px; border-radius: 9px; font-weight: 700; color: var(--ink-2); display: inline-flex; align-items: center; gap: 6px; }
+.seg button[aria-pressed='true'] { background: var(--ink); color: var(--tile-ink); }
 .seg button:disabled { opacity: 0.4; }
 
 .pair .col { align-items: center; gap: 18px; }
@@ -242,7 +247,7 @@ details[open] > summary .chev { transform: rotate(180deg); }
 .phones.mirror .way { scale: -1 1; }
 .take { display: flex; align-items: center; gap: 10px; }
 .take .ib { width: 56px; height: 56px; border-radius: 16px; }
-.bigbtn { display: inline-flex; height: 56px; padding: 0 26px; border-radius: 16px; align-items: center; gap: 10px; background: var(--gold); color: var(--gold-ink); font-weight: 800; font-size: 17px; box-shadow: inset 0 -3px 0 var(--gold-edge); }
+.bigbtn { position: relative; display: inline-flex; height: 56px; padding: 0 26px; border-radius: 16px; align-items: center; justify-content: center; gap: 10px; background: var(--gold); color: var(--gold-ink); font-weight: 800; font-size: 17px; box-shadow: inset 0 -3px 0 var(--gold-edge); }
 .scanbig {
   width: min(70vw, 240px); aspect-ratio: 1; flex: none; border-radius: 28px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
   background: linear-gradient(var(--tile), var(--tile-2)); color: var(--tile-ink); font-weight: 800; font-size: 20px; box-shadow: inset 0 -6px 0 var(--tile-edge), 0 10px 24px rgba(0, 0, 0, 0.3);
@@ -273,7 +278,7 @@ details[open] > summary .chev { transform: rotate(180deg); }
   flex: 1; min-width: 0; height: 56px; border-radius: 14px; border: 0; background: rgba(0, 0, 0, 0.22); padding: 0 16px; font: 800 24px var(--mono);
   letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink); outline: none; -webkit-user-select: text; user-select: text;
 }
-.codein input::placeholder { color: rgba(185, 207, 194, 0.5); }
+.codein input::placeholder { color: rgba(185, 207, 194, 0.8); }
 .codein input:focus { box-shadow: inset 0 0 0 2px var(--gold); }
 .codein .ib { width: 56px; height: 56px; background: var(--gold); color: var(--gold-ink); border-radius: 14px; }
 .codein.small input { height: 48px; font-size: 16px; letter-spacing: 0.04em; text-transform: none; }
@@ -325,5 +330,5 @@ details[open] > summary .chev { transform: rotate(180deg); }
 
 @media (prefers-reduced-motion: reduce) {
   /* A static line instead of a running one. */
-  .rm.armed::after, .mode.armed::after { animation: none !important; }
+  .rm.armed::after, .mode.armed::after, .bigbtn.armed::after { animation: none !important; }
 }
