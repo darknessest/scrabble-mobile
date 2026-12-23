@@ -24,9 +24,11 @@ const TICK_MS = 250;
 /** The ticker over the last second of a turn; before that it sleeps, but never longer than TICK_MAX_MS: the device may sleep too. */
 const TICK_FAST_MS = 100;
 const TICK_MAX_MS = 5000;
+/** A ticker this late means that the page was asleep (a hidden tab's timers may be a second late). */
+const SLEPT_MS = 2000;
 /** A finished word on my board is played by itself with this long left on my clock, so a guest's still reaches the host in time. */
 const BUZZER_MS = 400;
-/** Host: how long after the deadline a guest with tiles on the board may still be heard, for a word played at 0:00 over a slow link. */
+/** Host: how long after the deadline the guest may still be heard, for a word played at 0:00 over a slow link. */
 const LATE_MS = 1000;
 const COUNTDOWN_MS = 3000;
 const LOG_LINES = 200;
@@ -185,6 +187,7 @@ export function createApp(deps: AppDeps): App {
   let draftTimer: number | null = null;
   let tickTimer: number | null = null;
   let tickFor: number | null = null; // the deadline it waits for
+  let tickAt = Infinity; // when it is due
 
   // ---- state plumbing ----
 
@@ -290,8 +293,23 @@ export function createApp(deps: AppDeps): App {
     setClock({ turnEndsAt: ms === null || hold ? null : clock.now() + ms, heldMs: hold ? ms : null });
   }
 
+  /** The guest's turn, as their host sees it. */
+  const guestsTurn = () => state.role === 'host' && !!game && game.currentPlayer === state.opponent;
+
+  /**
+   * Host: this page slept through a part of the guest's turn (a phone in the pocket). I was away for them, so that time is not
+   * theirs: the clock goes on from where the ticker should have found it. Returns whether that was so.
+   */
+  function skipSleep(): boolean {
+    const { turnEndsAt } = state.clock;
+    if (turnEndsAt === null || clock.now() - tickAt < SLEPT_MS || !guestsTurn()) return false;
+    runTurnClock(Math.max(0, turnEndsAt - tickAt));
+    return true;
+  }
+
   /** Holds or restarts the clock after something it waits for has changed. */
   function recheckClock() {
+    skipSleep();
     const { turnEndsAt, heldMs } = state.clock;
     const held = clockHeld();
     if (turnEndsAt !== null && held) runTurnClock(Math.max(0, turnEndsAt - clock.now()));
@@ -323,9 +341,12 @@ export function createApp(deps: AppDeps): App {
     if (tickTimer !== null) clock.clearTimeout(tickTimer);
     tickTimer = null;
     tickFor = due;
+    tickAt = Infinity;
     if (due === null) return;
     const last = due - clock.now() - 1000;
-    tickTimer = clock.setTimeout(tick, startsAt !== null ? TICK_MS : Math.min(TICK_MAX_MS, Math.max(TICK_FAST_MS, last)));
+    const wait = startsAt !== null ? TICK_MS : Math.min(TICK_MAX_MS, Math.max(TICK_FAST_MS, last));
+    tickAt = clock.now() + wait;
+    tickTimer = clock.setTimeout(tick, wait);
   }
 
   function tick() {
@@ -586,10 +607,11 @@ export function createApp(deps: AppDeps): App {
 
   /** Authority: passes the turn once its clock ran out, even when the ticker has not fired yet (throttled tab). */
   function expireTurn(): boolean {
+    if (skipSleep()) commit(); // the guest's own copy of the clock ran on
     const end = state.clock.turnEndsAt; // null while held
     if (!game || game.ended || !state.session?.started || end === null) return false;
-    // The guest's clock runs behind mine by the time a message takes: tiles of theirs on the board may be a word on its way.
-    if (clock.now() < end + (state.remoteDraft ? LATE_MS : 0)) return false;
+    // The guest's clock runs behind mine by the time a message takes: a word of theirs may be on its way.
+    if (clock.now() < end + (guestsTurn() ? LATE_MS : 0)) return false;
     if (state.role === 'solo' && !touched) {
       // Nobody is playing: the turn waits for the player instead of being passed, so an idle game never ends itself.
       idle = true;
@@ -1398,11 +1420,18 @@ export function createApp(deps: AppDeps): App {
     reconnect() {
       if (state.role === 'host') {
         if (takenOver()) return takeBack();
-        openHostLink(state.pair.method);
+        // Nobody is there yet: the friend may still need the code, and may be scanning this very one (a new one would end that).
+        const alone = state.link.status === 'waiting';
+        const manual = state.pair.method === 'manual';
+        if (!alone || !manual) openHostLink(state.pair.method);
         // Without internet the pair screen says so and has the other way (Same Wi-Fi); once linked, the game is back by itself.
-        if (state.pair.method === 'manual' || !state.diag.online) set({ screen: 'pair' });
+        if (alone || manual || !state.diag.online) set({ screen: 'pair' });
       } else if (state.role === 'client') {
-        if (room) return openClientRelay(room);
+        if (room) {
+          openClientRelay(room);
+          if (!state.diag.online) set({ screen: 'pair' });
+          return;
+        }
         closeLink();
         set({ screen: 'pair' });
         needOffer();

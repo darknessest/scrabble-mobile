@@ -71,8 +71,8 @@ the exports listed below.
   host game nobody has played on; it is deleted when that game starts). `slotOf` names the slot of a session (null for a client
   before the start: its room is in the URL). `saveSnapshot(snapshot, giveWay)`, `loadSnapshots`, `clearSnapshot(slot)`. A turn just
   played is written without reading first (the page may be closing). Every other save (`giveWay`: on hide, on leaving, tiles laid
-  down, a turn that ran out) reads the slot in the same transaction and leaves a newer one alone: the same session with more moves
-  or a higher `rev`, another one played on later (`since`) by another `page`, for a guest's copy the host's whole game, and for a
+  down, a turn that ran out) reads the slot in the same transaction and leaves a newer one alone: the same session with more moves,
+  one played on later (`since`) by another `page`, for a guest's copy the host's whole game, and for a
   solo hand nobody has played on any unfinished solo game. A read comes too late in a page that is closing, so `localStorage`
   names the page that wrote each slot last (`scrabble.writer.*`): that page writes at once. Loading moves the single `snapshot` of
   earlier versions, and the previous app's `last-session` record, to their slot in the same transaction; a newer save in the slot
@@ -102,7 +102,10 @@ the exports listed below.
     has not connected within 10 s, the host escalates: it asks the relay for TURN servers (`turn-request`; answered `turn` or
     `turn-denied`) and restarts ICE onto them; if that fails too, it switches the link to relay frames (`{t:'game'}` over the relay
     socket) and tells the client with a `fallback` signal. Frames stay for the life of the link, so messages never race across two
-    paths; a host reload tries direct again. In frames mode the link reports `connected` while both sockets are in the room.
+    paths; a host reload tries direct again. In frames mode the link reports `connected` while both sockets are in the room. A
+    sleeping phone's socket stays in the room, so both sides also send a `beat` signal every 5 s: 12 s without one is `reconnecting`
+    until the next (only once a first beat came: older builds send none), and a socket whose ping stays unanswered that long is
+    opened again.
   - `createManualHost({ iceServers })` / `createManualClient(offerCode, { iceServers })`: the offline two-QR exchange, using compact
     codes.
 - `sdpCodec.ts`: compact offer and answer codes (ufrag, pwd, fingerprint, setup role, candidates), about 100–150 characters, rebuilt
@@ -153,17 +156,18 @@ the exports listed below.
   address never keeps it), even where the host plays in another tab of the same browser. A host whose seat another tab has taken
   ('Opened elsewhere') gets it back with the game as that tab saved it.
 - A host session keeps its room whatever happens to the internet: `openHostLink('relay')` falls back to the same-Wi-Fi codes only
-  when there is no room yet. Without internet, Retry opens the pair screen, which offers the other way; `showTable` leads back.
+  when there is no room yet. Without internet, Retry opens the pair screen (host and guest), which offers the other way;
+  `showTable` leads back. While nobody has come, the host's Retry shows the code again: the same room, or the same Same Wi-Fi offer.
 - The turn clock runs or is held in one place (`clockHeld` in the store). `clock.heldMs` is the time left while it is held: two
   players, while the other one is away; solo, until the dictionary is in memory, while the page is hidden, and after a turn nobody
-  touched ran out. The host draws the starter at Go; a rematch starts with the other player. A `bye` sets `state.gone`, clears the
+  touched ran out. A host whose own page slept through a part of the guest's turn (the ticker comes over 2 s late) gives that time
+  back (`skipSleep`). The host draws the starter at Go; a rematch starts with the other player. A `bye` sets `state.gone`, clears the
   Ready marks before the start and takes the host back to the invite; its toast is dropped at the next `connected`.
 - The buzzer (`playAtBuzzer`, from the store's ticker, which sleeps until the last second of a turn, 5 s at a time at most, and
   then runs every 100 ms): with 400 ms left, placements that are `evaluation.ok` and not `unchecked` go through `actions.play()`,
   on the device whose turn it is. Solo and host act at once, also when a sleeping page's ticker comes too late; a client sends its
-  ordinary intent. The same placements are tried once, so a word the host refuses is not sent again. The host waits up to 1 s past
-  the deadline while it holds a draft of the guest's (`LATE_MS`), since the guest's clock runs behind by the latency. Nothing is
-  new on the wire.
+  ordinary intent. The same placements are tried once, so a word the host refuses is not sent again. The host ends a turn of the
+  guest's 1 s past the deadline (`LATE_MS`), since the guest's clock runs behind by the latency. Nothing is new on the wire.
 - `actions.setSessionSettings(patch)`: only the authority changes the rules, and only before the countdown (the host in the lobby)
   or after the game ends (host or solo). Before the start a new tile set deals a new bag and every change clears both Ready flags;
   after the end the next game is built from the new rules and the other player agrees again through Rematch. The host's own Ready

@@ -85,7 +85,9 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
   // running game) leaves our entry behind with the link's entry ahead of it: arrivals there alternate, Back from the link
   // stepping back over it as over any stale entry and Forward from below stepping on to the link. A jump of several entries
   // across it puts the alternation one step out (that arrival steps the wrong way once); a reload on the link before the first
-  // Back forgets the entry, so Forward bounces off it as before. Neither loops or rejoins a room that was left.
+  // Back forgets the entry, so Forward bounces off it as before. Neither loops or rejoins a room that was left. One way does: a
+  // jump out of the app (the browser's list of pages) past a link that another link has followed, then Forward: the page loads
+  // afresh on the first link and joins it like any link.
   let entry = 0; // id of our entry while it is the current one
   let entryHref = '';
   let restHref = location.href; // URL of the plain entry under our entries; a marked entry at mount sits above the same URL

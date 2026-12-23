@@ -34,6 +34,7 @@ export function createCodeField(o: { accepts: AppActions['accepts']; join(input:
   /** The input's value after the last change; the next input event is read against it. */
   let last = '';
   let timer = 0;
+  let wait = JOIN_MS; // of the join on its way
 
   const input = h('input', {
     'aria-label': 'Room code, 6 characters',
@@ -83,9 +84,10 @@ export function createCodeField(o: { accepts: AppActions['accepts']; join(input:
   /** Joins after `ms`, unless the code is touched again or the screen is left first. */
   function joinIn(ms: number): void {
     hold();
+    wait = ms;
     timer = window.setTimeout(() => {
       timer = 0;
-      if (full() && !el.closest('[hidden]')) o.join(code());
+      if (full() && !el.closest('[hidden], .out')) o.join(code());
     }, ms);
   }
 
@@ -164,7 +166,7 @@ export function createCodeField(o: { accepts: AppActions['accepts']; join(input:
     typed(input.value);
     paint();
     // One key too many (a space, a doubled letter) changed nothing: the full code still joins.
-    if (joining && !timer && full() && at === LEN) joinIn(JOIN_MS);
+    if (joining && !timer && full() && at === LEN) joinIn(wait);
   });
   input.addEventListener('paste', (e) => {
     const raw = e.clipboardData?.getData('text');

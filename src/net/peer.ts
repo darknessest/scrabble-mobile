@@ -33,6 +33,9 @@ const GATHER_CAP_MS = 3000;
 const ICE_GRACE_MS = 6000; // 'disconnected' often recovers by itself
 const PING_MS = 25_000;
 const SILENCE_MS = 60_000;
+// While the relay carries the game nothing else tells a sleeping phone or a dead network: both sides say that they are there.
+const BEAT_MS = 5_000;
+const QUIET_MS = 12_000;
 const RETRY_MAX_MS = 15_000;
 const RELAY_REPLACED = 4000; // close codes set by relay/src/index.ts
 const RELAY_EXPIRED = 4001;
@@ -81,6 +84,8 @@ interface LinkCore {
   /** Uses this channel from now on; events of earlier channels are ignored. */
   attach(channel: RTCDataChannel, onChange: () => void): void;
   channelOpen(): boolean;
+  /** Forgets the channel of a connection that is closed: WebKit still calls it open for a while. */
+  detach(): void;
   /** Delivers a message that arrived some other way (relay game frames). */
   receive(data: unknown): void;
 }
@@ -149,6 +154,7 @@ function createCore(teardown: () => void, log: (line: string) => void, fallbackS
       onChange(); // a channel announced by the other side may already be open
     },
     channelOpen: () => channel?.readyState === 'open',
+    detach: () => void (channel = null),
     receive,
   };
 }
@@ -302,7 +308,9 @@ type Signal =
   | { kind: 'answer'; pc: string; n: number; sdp: string }
   | { kind: 'ice'; pc: string; candidate: RTCIceCandidateInit }
   | { kind: 'fallback' }
-  | { kind: 'fallback-ack' };
+  | { kind: 'fallback-ack' }
+  /** Every BEAT_MS while the relay carries the game. Older builds neither send it nor mind it. */
+  | { kind: 'beat' };
 
 interface RelayMessage {
   t?: string;
@@ -340,6 +348,13 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
   let frames = false;
   /** Host: the client confirmed frames since it last (re)joined. */
   let framesAcked = false;
+  let beatTimer: ReturnType<typeof setInterval> | undefined;
+  /** When the other side was last heard while it sends beats; null: it has sent none (an older build). */
+  let beatAt: number | null = null;
+  /** It has not been heard for QUIET_MS, although the relay says that it is there. */
+  let quiet = false;
+  /** When the first ping went out that the relay has not answered yet. */
+  let pingAt: number | null = null;
   // Host only.
   /** What the app last said about the client seat; null leaves the relay's default (closed). */
   let seat: boolean | null = null;
@@ -369,7 +384,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     const state = pc?.connectionState;
     const direct = core.channelOpen() && state !== 'disconnected' && state !== 'failed';
     if (direct) endAttempt(); // only a usable data channel ends an attempt, not a connected transport alone
-    if (direct || (frames && socketOpen && peerPresent && (role === 'client' || framesAcked))) {
+    if (direct || (frames && socketOpen && peerPresent && !quiet && (role === 'client' || framesAcked))) {
       everConnected = true;
       core.setStatus('connected');
     } else if (fatal) {
@@ -394,6 +409,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
       socketOpen = true;
       attempts = 0;
       lastHeard = Date.now();
+      pingAt = null;
       log('joined the room');
       if (role === 'host') sendSeat();
       else if (document.hidden) sendAway();
@@ -401,6 +417,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     };
     ws.onmessage = (event) => {
       lastHeard = Date.now();
+      pingAt = null;
       onRelayMessage(event.data);
     };
     ws.onclose = (event) => dropSocket(event.code);
@@ -435,6 +452,28 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     else socket!.send('ping');
   }
 
+  /** The relay carries the game from here on, or no longer. */
+  function carry(on: boolean) {
+    frames = on;
+    clearInterval(beatTimer);
+    if (on) beatTimer = setInterval(beat, BEAT_MS);
+    beatAt = pingAt = null;
+    quiet = false;
+  }
+
+  function beat() {
+    if (!socketOpen) return;
+    const now = Date.now();
+    if (pingAt !== null && now - pingAt > QUIET_MS) return dropSocket(1006);
+    pingAt ??= now;
+    socket!.send('ping');
+    if (!peerPresent) return;
+    sendSignal({ kind: 'beat' });
+    if (beatAt === null || quiet || now - beatAt <= QUIET_MS) return;
+    quiet = true;
+    refresh();
+  }
+
   function reconnectNow() {
     if (socket || fatal) return;
     clearTimeout(retryTimer);
@@ -450,10 +489,21 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     } catch {
       return;
     }
+    const beating = msg?.t === 'signal' && (msg.data as Signal | null)?.kind === 'beat';
+    if (frames && (beating || (beatAt !== null && (msg?.t === 'game' || msg?.t === 'signal')))) {
+      beatAt = Date.now();
+      if (quiet) {
+        quiet = false;
+        refresh();
+      }
+    }
+    if (beating) return;
     if (msg?.t === 'game') {
       core.receive(msg.data);
     } else if (msg?.t === 'peer') {
       peerPresent = msg.present === true;
+      beatAt = null;
+      quiet = false;
       if (!peerPresent) framesAcked = false; // a returning client confirms frames again
       log(`opponent ${peerPresent ? 'present' : 'absent'}`);
       if (peerPresent && role === 'client') sendHello();
@@ -550,6 +600,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
 
   function closePc() {
     clearTimeout(iceTimer);
+    core.detach();
     pc?.close();
     pc = null;
     pcId = null;
@@ -621,7 +672,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     }
     endAttempt();
     awaitingTurn = false;
-    frames = true;
+    carry(true);
     closePc();
     log('carrying the game over the relay');
     sendSignal({ kind: 'fallback' });
@@ -702,7 +753,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
       // gone out on it, and says hello again once the link is up on frames.
       closePc();
       core.setStatus('reconnecting', 'Switching to the relay');
-      frames = true;
+      carry(true);
       log('carrying the game over the relay');
       refresh();
     } else if (signal.kind === 'offer') {
@@ -710,7 +761,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
         // An ICE restart of a connection this page never had (it was reloaded): ask for a fresh one instead.
         if (signal.restart) return sendHello();
         // A fresh offer: the host (reloaded) tries a direct link again.
-        frames = false;
+        carry(false);
         const next = newPc(signal.pc);
         next.ondatachannel = (event) => {
           if (pc === next) core.attach(event.channel, refresh);
@@ -730,6 +781,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
   function teardown() {
     closed = true;
     clearInterval(pingTimer);
+    clearInterval(beatTimer);
     clearTimeout(retryTimer);
     endAttempt();
     window.removeEventListener('online', reconnectNow);

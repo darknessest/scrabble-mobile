@@ -131,7 +131,8 @@ game remembers. `markRematch` builds the next game from `session.settings`.
   returns, a gold lip grows along the ledge, the tiles hop once in order, and the idle Play wears a thin gold ring. A finger on the
   table skips the hop. The friend's pass or swap is said once in a toast. Solo never dims.
 - **Clock**: from 15 s the digits turn light red and beat once a second, and on my own turn the ledge's lip drains with them. It
-  holds, without its caret and with the time that is left, while the friend is away. Solo holds it until the dictionary is in, while
+  holds, without its caret and with the time that is left, while the friend is away; a phone that sleeps on either side counts as
+  away, so the host's pocket never costs the guest the turn. Solo holds it until the dictionary is in, while
   the page is hidden, and when a turn nobody touched runs out, so an idle game never ends itself.
 - **At 0:00 a finished word is played**, not lost: with 0.4 s left on my own clock, a word on my board that is complete and in the
   dictionary goes down as if I had tapped Play, also one finished in that last moment. It needs no text: the stamp and the chip

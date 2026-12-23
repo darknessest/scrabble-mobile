@@ -400,6 +400,7 @@ export function createGame(app: GameApp): GameScreen {
   }, ' side');
   const dock = h('div', { class: 'dock' }, swap, pass, play, recall, shuffle, more, side);
   enableTaps(dock);
+  enableTaps(hud);
 
   function setMore(open: boolean): void {
     pop.hidden = !open;

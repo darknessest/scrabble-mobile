@@ -55,7 +55,7 @@ function outranks(stored: Snapshot, snap: Snapshot): boolean {
   const same = stored.session.id === snap.session.id;
   if (same && stored.game && !snap.game) return true;
   if (stored.page === snap.page) return false;
-  const further = movesOf(stored) - movesOf(snap) || stored.session.rev - snap.session.rev;
+  const further = movesOf(stored) - movesOf(snap);
   if (same && further) return further > 0;
   if (!same && snap.role === 'solo' && !movesOf(snap) && movesOf(stored) && !stored.game?.ended) return true;
   return (stored.since ?? 0) > (snap.since ?? 0);
