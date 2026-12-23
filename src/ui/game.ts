@@ -210,7 +210,7 @@ function playMode(s: AppState, { armed, look, away, rematch }: PlayContext): Pla
   if (s.role !== 'client') {
     // This device judges every word: without the list nothing can be played.
     const dict = s.dicts[sessionDict(s)];
-    if (dict.state === 'error' || dict.state === 'missing') return { act: 'dict', icon: 'again', label: 'Retry', aria: 'Load the dictionary again' };
+    if (dict.state === 'error' || dict.state === 'missing') return { act: 'dict', icon: 'again', label: 'Retry', aria: 'Retry. Load the dictionary again' };
     if (dict.state === 'downloading' || l.unchecked) {
       return { act: 'play', icon: null, label: 'Play', aria: 'Play. Dictionary loading', disabled: true, look: 'load', loaded: dict.progress ?? 0 };
     }

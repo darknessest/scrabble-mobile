@@ -266,7 +266,7 @@ export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: stri
     }
     if (st === 'failed' || st === 'closed') return { line: detail ?? 'Not connected', dot: 'bad', action: 'retry', spent: true };
     if (s.role === 'client') return { line: 'Let the host scan this' };
-    if (!p.offerCode && p.error) return { line: p.error, dot: 'bad', action: 'retry' };
+    if (!p.offerCode && p.error) return { line: p.error, dot: 'bad', action: 'retry', spent: true };
     if (st === 'connecting') return { line: 'Connecting…', dot: 'ok', found: true };
     return { line: 'Let your friend scan this' };
   }

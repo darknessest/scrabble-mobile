@@ -14,6 +14,8 @@ if (relayUrl) relayToken(); // minted at startup, before any tab can join
 // A home-screen shortcut (?go=solo, ?go=host in the manifest) counts once: a reload must not start or resume a game again. A
 // join link says more, so it wins. Other parameters (the ?ice=relay test setting) and the entry's state stay.
 const launch = takeLaunch();
+// Every history entry of the app carries a mark (ui/index.ts); one a link made has none.
+const returning = history.state !== null;
 
 function takeLaunch(): 'solo' | 'host' | null {
   const url = new URL(location.href);
@@ -78,6 +80,7 @@ const app = createApp({
         if (document.visibilityState === 'visible') fn();
       });
     },
+    returning,
     launch,
     copy: (text) => navigator.clipboard.writeText(text),
     showRoom(room) {

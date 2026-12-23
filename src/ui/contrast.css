@@ -9,7 +9,6 @@
   .swi:not(.native) { outline-color: var(--paper-ink); }
   .ib:focus-visible, .dock .play:focus-visible, .swi:focus-visible, .rc:has(select:focus-visible) { outline: 3px solid var(--gold); outline-offset: 2px; }
   .tile.ghost { animation: none; color: var(--tile-ink); }
-  .unseen .lt.none { opacity: 0.7; }
 }
 
 @media (forced-colors: active) {

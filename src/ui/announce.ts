@@ -35,7 +35,7 @@ function sentences(s: AppState, ev: UiEvent[]): (string | null)[] {
   return [
     ...turns.map((e, i) => {
       const who = e.by === 'me' ? 'You' : nameOf(s, e.player);
-      if (e.t === 'exchange') return e.by === 'me' ? `You swapped ${tileCount(e.count)}` : `${who} swapped ${e.count}`;
+      if (e.t === 'exchange') return e.by === 'me' ? `You swapped ${tileCount(e.count)}` : `${who} swapped ${tileCount(e.count)}`;
       if (e.t === 'pass') return !e.timeout ? `${who} passed` : e.by === 'me' ? "Time's up: turn passed" : `${who} ran out of time`;
       const entry = entries[i];
       return `${who} played ${entry?.type === 'move' ? entry.words[0] : 'a word'}, ${points(e.score)}${e.bingo ? ', bingo' : ''}`;

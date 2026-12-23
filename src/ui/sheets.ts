@@ -409,7 +409,7 @@ export function createMenu(a: AppActions): SheetView & { tick(s: AppState, now: 
       const opening = toggle(s.ui.sheet === 'menu');
       if (!isOpen()) return;
       const inGame = s.screen === 'game' && !!s.view;
-      if (opening) adv.open = !inGame;
+      if (opening) adv.open = false;
       const top = headline(s);
       attr(headDot, 'class', `dot ${top.dot}`);
       text(headText, top.text);

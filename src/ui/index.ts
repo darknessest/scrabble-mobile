@@ -315,7 +315,10 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
   const felt = { board: game.zone, namesTop: () => game.namesTop() };
 
   root.replaceChildren(home.el, join.el, pair.el, game.el, ...layers, toasts.el, announcer.el);
-  for (const s of Object.values(screens)) s.el.hidden = true;
+  for (const s of Object.values(screens)) {
+    s.el.hidden = true;
+    s.el.tabIndex = -1;
+  }
 
   // ---- the last word of the game is seen before the results ----
   /** The results wait behind the last word: whose game it is, and the event their cue plays from once they open. */
@@ -479,6 +482,8 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     if (s.screen !== 'home') joinOpen = false;
     const current = screenOf(s);
     const turned = current !== shown;
+    const first = shown === null;
+    const from = document.activeElement;
     // Before Go the lobby covers the game: the scoreboard behind it has nothing to say yet.
     const gated = s.screen === 'game' && s.role !== 'solo' && !s.session?.started;
     game.el.classList.toggle('gated', gated);
@@ -514,12 +519,14 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     if (covered) cover(top, true);
     if (sheetUp) for (const stage of [ready.el, over.el]) cover(stage, true);
     // What held the focus has closed, and what opened it is gone: the board has it.
-    // A key that changed the screen goes on with the new one's first step.
+    // A key that changed the screen, or took away its own button there, goes on with the first step of what is there now. After a
+    // tap the new screen itself has the focus, so a screen reader starts at its top.
     const at = document.activeElement;
     if (!covered && (!at || at === document.body || at.closest('[inert], [hidden]'))) {
-      const entry = turned && byKey() ? entries[current]() : null;
+      const entry = byKey() && (turned || (from && from !== document.body)) ? entries[current]() : null;
       if (entry) focusOn(entry);
       else if (held && current === 'game') game.focusBoard();
+      else if (turned && !first) focusOn(screens[current].el);
     }
 
     syncHistory(now);
@@ -580,8 +587,8 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
       }
       const s = app.getState();
       wasMine = twoPlayerTurn(s);
-      // Only a game with a friend, running or about to start, can bring a turn meanwhile.
-      if (s.role !== 'solo' && (s.session?.started || s.clock.startsAt !== null)) {
+      // Only a game with a friend can bring a turn meanwhile: a running one, or one that starts, which it does not without my Ready.
+      if (s.role !== 'solo' && (s.session?.started || (s.me && s.session?.ready[s.me]))) {
         poll ||= window.setInterval(() => {
           const mine = twoPlayerTurn(app.getState());
           if (mine && !wasMine) cueTurn();

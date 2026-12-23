@@ -36,6 +36,8 @@ const BYE_MS = 250;
 const ROOM_MS = 30 * 60_000;
 /** A new game waits at most this long for the saved ones to be read: it must not replace one nobody was asked about. */
 const LOAD_MS = 1000;
+/** The link's detail once another tab or window of this device has taken the seat (net/peer.ts). */
+const TAKEN = 'Opened elsewhere';
 const REMOTE_ACTIONS = new Set(['move', 'pass', 'exchange']);
 
 export interface App {
@@ -155,7 +157,7 @@ export function createApp(deps: AppDeps): App {
   let room: string | null = null;
   const saved: Record<SavedKind, Snapshot | null> = { solo: null, friend: null }; // what Home can resume
   const page = Math.random().toString(36).slice(2); // names the saves of this page (deps.random deals the tiles)
-  let since = 0; // when this page began or took up the session
+  let since = 0; // when this page last took up the session or played a turn
   let loaded = false; // the saved games have been read
   let unsaved = false; // the last save failed, and the player has been told
   let armedFor = '';
@@ -385,8 +387,8 @@ export function createApp(deps: AppDeps): App {
   }
 
   /**
-   * `turned`: a turn has just been played here, which counts whatever another tab did. Any other save gives way to a newer one;
-   * `kept` then gets the one that stayed.
+   * `turned`: a turn has just been played here, which counts whatever another tab did. Any other save gives way to a newer one
+   * (one of a turn that ran out too: a window left open plays on by itself); `kept` then gets the one that stayed.
    */
   function persistNow({ turned = false, kept }: { turned?: boolean; kept?: (stored: Snapshot) => void } = {}): Snapshot | null {
     if (persistTimer !== null) clock.clearTimeout(persistTimer);
@@ -497,7 +499,7 @@ export function createApp(deps: AppDeps): App {
     const [e] = added;
     if (added.length !== 1 || e.player === state.me || view.ended) return;
     if (e.type === 'pass' && !e.timeout) toast(`${nameOf(e.player)} passed`);
-    if (e.type === 'exchange') toast(`${nameOf(e.player)} swapped ${e.count}`);
+    if (e.type === 'exchange') toast(`${nameOf(e.player)} swapped ${e.count} tile${e.count === 1 ? '' : 's'}`);
   }
 
   /** Shows a new view. `live` is false when it is the first one after the link came up. */
@@ -553,7 +555,10 @@ export function createApp(deps: AppDeps): App {
       send({ t: 'state', v: PROTOCOL_VERSION, session, view: toView(game, state.opponent), clock: clockInfo() });
     }
     // A finished turn is saved at once: a save started while the page goes away may not land (WebKit).
-    if (turned) persistNow({ turned });
+    const last = game.history.at(-1);
+    const played = turned && !!last && !(last.type === 'pass' && last.timeout);
+    if (played) since = clock.now();
+    if (turned) persistNow({ turned: played });
     else persistSoon();
     checkEndgame();
   }
@@ -832,7 +837,12 @@ export function createApp(deps: AppDeps): App {
     if (!deps.net.relay) return setPair({ method: 'relay', room: code, error: 'Room codes are not available here' });
     setPair({ method: 'relay', room: code, joinUrl: null, offerCode: null, answerCode: null, awaitingAnswer: false, error: null });
     deps.env.showRoom(code);
-    attach(deps.net.relay(code, 'client', log));
+    // A link opened from outside may lead to a room this device already has a place in. The saves say so in some ten milliseconds;
+    // until then nobody knocks: the relay keeps the guest's seat for the first device that asks for it.
+    const gen = linkGen;
+    const knock = () => gen === linkGen && deps.net.relay && attach(deps.net.relay(code, 'client', log));
+    if (loaded) knock();
+    else void savesRead().then(knock);
   }
 
   function openClientManual(offerCode: string) {
@@ -1001,8 +1011,10 @@ export function createApp(deps: AppDeps): App {
   function endSession({ bye = true, next = null }: { bye?: boolean; next?: string | null } = {}) {
     const last = snapshot();
     const slot = last && slotOf(last);
-    if (slot === 'invite') clearSlot(slot);
-    else if (slot) {
+    if (slot === 'invite') {
+      // Open in another tab by now: the invite lives on there.
+      if (!takenOver()) clearSlot(slot);
+    } else if (slot) {
       // Another tab is further: that is the game to go back to.
       const snap = persistNow({ kept: (stored) => saved[slot] === snap && showSaved(slot, stored) });
       showSaved(slot, snap);
@@ -1049,6 +1061,24 @@ export function createApp(deps: AppDeps): App {
     const fits = placements.every((p) => v.board[p.y]?.[p.x] === null && v.rack.some((t) => t.id === p.tileId));
     setLocal({ placements: fits ? placements : [], rackOrder: reconcileOrder(rackOrder, v.rack) });
     judgeLocal();
+  }
+
+  /** Another tab of mine sits in the host's seat now, and may have played on. */
+  const takenOver = () => state.role === 'host' && state.link.detail === TAKEN;
+
+  /** The host's seat back from another tab: with the game as that one left it, or the friend would be taken back with this one. */
+  function takeBack() {
+    const gen = linkGen;
+    const open = () => openHostLink(state.pair.method);
+    deps.storage.load().then(
+      ({ friend, invite }) => {
+        if (gen !== linkGen) return;
+        const theirs = [friend, invite].find((s) => s?.role === 'host' && s.room === room && s.page !== page);
+        if (theirs) restore(theirs);
+        else open();
+      },
+      () => gen === linkGen && open(),
+    );
   }
 
   /** Puts a saved session back on the table (or, not started yet, on the pair screen) and looks for the friend again. */
@@ -1367,6 +1397,7 @@ export function createApp(deps: AppDeps): App {
 
     reconnect() {
       if (state.role === 'host') {
+        if (takenOver()) return takeBack();
         openHostLink(state.pair.method);
         // Without internet the pair screen says so and has the other way (Same Wi-Fi); once linked, the game is back by itself.
         if (state.pair.method === 'manual' || !state.diag.online) set({ screen: 'pair' });
@@ -1428,6 +1459,14 @@ export function createApp(deps: AppDeps): App {
   deps.env.onShow(() => {
     hidden = false;
     if (state.role === 'solo') recheckClock();
+    // Home offers what the saves hold by now: another tab may have played on. (Not when mine did not land: it is the newer one.)
+    if (state.role === null && loaded && !unsaved) {
+      deps.storage.load().then(({ solo, friend }) => {
+        if (state.role !== null) return;
+        showSaved('solo', solo);
+        showSaved('friend', friend);
+      }, () => undefined);
+    }
   });
   deps.dict.status().then(
     (status) => {
@@ -1447,8 +1486,12 @@ export function createApp(deps: AppDeps): App {
       // One older than my game with a friend is of a room I have left for that game.
       const fresh = !!invite && clock.now() - invite.savedAt < ROOM_MS && invite.savedAt > (friend?.savedAt ?? 0);
       if (invite && !fresh) clearSlot('invite');
-      // Opened with the link of a room I already have a place in (my own invite, a guest's reload): that game, not a newcomer.
-      const known = state.role === 'client' && !state.session && room ? [fresh ? invite : null, saved.friend].find((s) => s?.room === room) : null;
+      // Opened with the link of a room I already have a place in (my own invite, a guest's reload): that game, not a newcomer. A
+      // host never keeps the room in the address, so after a reload it is the guest's, whatever its host in another tab has saved.
+      const known =
+        state.role === 'client' && !state.session && room
+          ? [fresh ? invite : null, saved.friend].find((s) => s?.room === room && !(deps.env.returning && s.role === 'host'))
+          : null;
       if (known) return restore(known);
       if (state.role) return; // a join link, or a game begun meanwhile
       const { launch } = deps.env;
@@ -1472,14 +1515,18 @@ export function createApp(deps: AppDeps): App {
   );
   /**
    * A new game asked for before the saved ones are known waits for them, and stays away when there is one it would replace: Home
-   * now shows it, and asks. Reading them takes some ten milliseconds; one that hangs is not waited for.
+   * now shows it, and asks.
    */
   function onceLoaded(kind: SavedKind, start: () => void) {
-    void Promise.race([reading, new Promise<void>((done) => clock.setTimeout(done, LOAD_MS))]).then(() => {
+    void savesRead().then(() => {
       loaded = true;
       const g = state.saved[kind];
       if (!state.role && !(g && g.moves > 0 && !g.ended)) start();
     });
+  }
+  /** The saved games are known. Reading them takes some ten milliseconds; one that hangs is not waited for. */
+  function savesRead(): Promise<void> {
+    return Promise.race([reading, new Promise<void>((done) => clock.setTimeout(done, LOAD_MS))]);
   }
   const joinRoom = deps.net.roomFromLocation();
   if (joinRoom) actions.join(joinRoom);

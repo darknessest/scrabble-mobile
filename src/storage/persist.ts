@@ -20,7 +20,7 @@ export interface Snapshot {
   /** My tiles laid down but not played yet, and the order of my rack. Missing in saves of earlier versions. */
   placements?: LocalPlacement[];
   rackOrder?: string[];
-  /** The page that wrote it, and when that page began or took up the session: one game can be open in several tabs or windows. */
+  /** The page that wrote it, and when it last took up the session or played a turn: one game can be open in several tabs or windows. */
   page?: string;
   since?: number;
 }
@@ -43,28 +43,55 @@ export function slotOf({ role, session }: Pick<Snapshot, 'role' | 'session'>): S
   return role === 'host' ? 'invite' : null;
 }
 
+const movesOf = ({ game, view }: Snapshot) => (game ?? view)?.moveNumber ?? 0;
+
 /**
- * Whether `stored` stays when this page would save `snap` in its place: another page is further in the same game, or has taken up a
- * game of this kind after this page did (a tab left open on an older move must not undo the newer ones as it closes); or it is the
- * whole game, kept by the host, and `snap` only its guest's copy in the same browser.
+ * Whether `stored` stays when this page would save `snap` in its place: another page is further in the same game, or has played on
+ * a game of this kind after this page did (a tab left open on an older move must not undo the newer ones as it closes); or it is
+ * the whole game, kept by the host, and `snap` only its guest's copy in the same browser; or it is an unfinished solo game and
+ * `snap` a new hand nobody has played on yet.
  */
 function outranks(stored: Snapshot, snap: Snapshot): boolean {
   const same = stored.session.id === snap.session.id;
   if (same && stored.game && !snap.game) return true;
   if (stored.page === snap.page) return false;
-  if (same && stored.session.rev !== snap.session.rev) return stored.session.rev > snap.session.rev;
+  const further = movesOf(stored) - movesOf(snap) || stored.session.rev - snap.session.rev;
+  if (same && further) return further > 0;
+  if (!same && snap.role === 'solo' && !movesOf(snap) && movesOf(stored) && !stored.game?.ended) return true;
   return (stored.since ?? 0) > (snap.since ?? 0);
 }
 
 /**
+ * localStorage: the page that wrote a slot last. It can be read at once, so the save of a page that is closing knows without a read
+ * of the database, which would come too late, that nobody else has written there.
+ */
+const writerKey = (slot: SavedSlot) => `scrabble.writer.${slot}`;
+function writer(slot: SavedSlot): string | null {
+  try {
+    return localStorage.getItem(writerKey(slot));
+  } catch {
+    return null;
+  }
+}
+function noteWriter(slot: SavedSlot, page = ''): void {
+  try {
+    localStorage.setItem(writerKey(slot), page);
+  } catch {
+    // no storage: every such save reads first
+  }
+}
+
+/**
  * Files the snapshot under its slot and resolves with what the slot holds then. `giveWay`: a newer save there stays (see outranks).
- * Without it the snapshot is written in any case, and without reading first, so that it still lands when the page is closing.
+ * Without it the snapshot is written in any case. It is written without reading first then, and where this page was the last to
+ * write, so that it still lands when the page is closing.
  */
 export async function saveSnapshot(snapshot: Snapshot, giveWay = false): Promise<Snapshot | null> {
   const slot = slotOf(snapshot);
   if (!slot) return null;
-  return idbAtomic('kv', async (kv) => {
-    if (giveWay) {
+  const mine = slot !== 'invite' && !!snapshot.page && writer(slot) === snapshot.page;
+  const saving = idbAtomic('kv', async (kv) => {
+    if (giveWay && !mine) {
       const [stored, friend] = await Promise.all([slotKey(slot), slotKey('friend')].map((key) => request<unknown>(kv.get(key)).then(usable)));
       if (stored && outranks(stored, snapshot)) return stored;
       // The game of this invite has started in another tab.
@@ -72,9 +99,13 @@ export async function saveSnapshot(snapshot: Snapshot, giveWay = false): Promise
     }
     kv.put(snapshot, slotKey(slot));
     if (slot === 'friend' && snapshot.role === 'host') kv.delete(slotKey('invite'));
+    noteWriter(slot, snapshot.page);
     kv.transaction.commit?.(); // now, without a trip back to this page: it may be closing
     return snapshot;
   });
+  // It did not land after all: the slot may hold another page's save.
+  saving.catch(() => noteWriter(slot));
+  return saving;
 }
 
 export async function loadSnapshots(): Promise<SavedSlots> {

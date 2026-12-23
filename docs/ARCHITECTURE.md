@@ -71,8 +71,10 @@ the exports listed below.
   host game nobody has played on; it is deleted when that game starts). `slotOf` names the slot of a session (null for a client
   before the start: its room is in the URL). `saveSnapshot(snapshot, giveWay)`, `loadSnapshots`, `clearSnapshot(slot)`. A turn just
   played is written without reading first (the page may be closing). Every other save (`giveWay`: on hide, on leaving, tiles laid
-  down) reads the slot in the same transaction and leaves a newer one alone: the same session at a higher `rev`, another one taken
-  up later (`since`) by another `page`, or, for a guest's copy, the host's whole game. Loading moves the single `snapshot` of
+  down, a turn that ran out) reads the slot in the same transaction and leaves a newer one alone: the same session with more moves
+  or a higher `rev`, another one played on later (`since`) by another `page`, for a guest's copy the host's whole game, and for a
+  solo hand nobody has played on any unfinished solo game. A read comes too late in a page that is closing, so `localStorage`
+  names the page that wrote each slot last (`scrabble.writer.*`): that page writes at once. Loading moves the single `snapshot` of
   earlier versions, and the previous app's `last-session` record, to their slot in the same transaction; a newer save in the slot
   wins.
 - `platform/sw.ts` + `public/sw.js` (generated precache list via a Vite plugin): `registerServiceWorker(onUpdateReady)`, `applyUpdate()`.
@@ -143,9 +145,13 @@ the exports listed below.
   with a friend stays for 30 minutes, for its results and the rematch. An invite younger than that (and than the last game with a
   friend) is reopened at boot on the pair screen with the same room; leaving it drops it. `?go=solo` and `?go=host` (the manifest's
   shortcuts) are read once in `main.ts` and never replace a game. Resume reads the slot afresh, since another tab may be further. A
-  new game asked for before the saves have been read waits for them (`onceLoaded`, at most 1 s), and Home then asks as usual.
+  new game asked for before the saves have been read waits for them (`onceLoaded`, at most 1 s), and Home then asks as usual. Home
+  reads the slots again each time the page comes back into view.
 - A link or code of a room this device already has a place in is no new join: the host's own room only drops the hash; the saved
-  invite or game of that room is restored (at boot once the saves are read, over the newcomer's join that started at once).
+  invite or game of that room is restored. At boot nobody knocks at the relay before the saves are read (at most 1 s): it keeps the
+  guest's seat for the first device that asks. A reload with a room in the address is always the guest's (`env.returning`; a host's
+  address never keeps it), even where the host plays in another tab of the same browser. A host whose seat another tab has taken
+  ('Opened elsewhere') gets it back with the game as that tab saved it.
 - A host session keeps its room whatever happens to the internet: `openHostLink('relay')` falls back to the same-Wi-Fi codes only
   when there is no room yet. Without internet, Retry opens the pair screen, which offers the other way; `showTable` leads back.
 - The turn clock runs or is held in one place (`clockHeld` in the store). `clock.heldMs` is the time left while it is held: two

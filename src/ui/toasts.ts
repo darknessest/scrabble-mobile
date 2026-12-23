@@ -8,7 +8,7 @@ const OUT_MS = 250;
 /** Free felt above the names (px) that is enough for a toast to float there instead of over the board. */
 const FELT = 48;
 const FELT_TOP = 10;
-/** Over the board: this share of its side from the edge, and this much (px) further in must be free of my tiles. */
+/** Over the board: this share of its side from the edge, and this much (px) for each toast further in should be free of the word. */
 const INSET = 0.03;
 const CLEAR = 48;
 
@@ -27,7 +27,8 @@ export interface ToastsView {
 /**
  * The newest few toasts, keyed by id so a toast is never re-created (or re-animated). Tap one to dismiss it. They live in the root
  * for good and are placed by hand: at the top of the screen, except over a game without free felt above the names. There they
- * float just inside the board's top edge (the bottom one while my own tiles lie at the top) and let every tap through to it.
+ * float just inside the board's top edge (the bottom one where the word they may be about lies at the top) and let every tap
+ * through to it.
  */
 export function createToasts(onDismiss: (id: number) => void): ToastsView {
   const el = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' });
@@ -71,9 +72,13 @@ export function createToasts(onDismiss: (id: number) => void): ToastsView {
     el.style.bottom = '';
     if (area && box) {
       const top = box.top + box.height * INSET;
-      const mine = [...area.board.querySelectorAll('.tile.pend')].some((t) => t.getBoundingClientRect().top < top + CLEAR);
-      el.style.top = mine ? 'auto' : `${top}px`;
-      if (mine) el.style.bottom = `${innerHeight - box.bottom + box.height * INSET}px`;
+      // My tiles, and the word that was turned down: a queue that grows to its full height should leave them in view.
+      const word = [...area.board.querySelectorAll('.tile.pend, .c.bad .tile')].map((t) => t.getBoundingClientRect());
+      const above = Math.min(...word.map((r) => r.top)) - top;
+      const below = box.bottom - Math.max(...word.map((r) => r.bottom));
+      const low = above < CLEAR * SHOWN && below > above;
+      el.style.top = low ? 'auto' : `${top}px`;
+      if (low) el.style.bottom = `${innerHeight - box.bottom + box.height * INSET}px`;
     }
     el.style.left = box ? `${box.left + box.width / 2}px` : '';
     el.style.maxWidth = box ? `${box.width * 0.92}px` : '';

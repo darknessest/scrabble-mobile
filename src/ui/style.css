@@ -62,7 +62,8 @@ svg { display: block; }
    ring itself (tiles and squares below). */
 :where(button, a, summary, input[type='checkbox']):focus-visible { box-shadow: 0 0 0 6px var(--gold-ink); }
 
-.screen { position: fixed; inset: 0; height: var(--vh); }
+/* It takes the focus itself after a tap that opened it (index.ts): that needs no ring. */
+.screen { position: fixed; inset: 0; height: var(--vh); outline: none; border-radius: 0; }
 
 /* ---------- shared controls ---------- */
 .ib { position: relative; width: 44px; height: 44px; flex: none; border-radius: 12px; display: grid; place-items: center; color: var(--ink); background: rgba(243, 236, 218, 0.07); }
@@ -172,6 +173,7 @@ svg { display: block; }
 }
 .armed .c:not(.full) { cursor: pointer; }
 .c:focus-visible { outline-offset: 0; z-index: 3; box-shadow: none; }
+.rt:focus-visible { outline-offset: 0; }
 .c:focus-visible::after, .rt:focus-visible::after { content: ''; position: absolute; inset: -4px; z-index: 6; border: 2px solid var(--gold-ink); border-radius: 4px; pointer-events: none; }
 .c.tw { background: var(--tw); color: var(--tw-ink); }
 .c.dw { background: var(--dw); color: var(--dw-ink); }
@@ -200,13 +202,11 @@ svg { display: block; }
 }
 .tile i { position: absolute; right: 0.2cqw; bottom: 0.28cqw; font-style: normal; font-size: clamp(6px, 2.05cqw, max(8px, 1.7cqw)); font-weight: 700; letter-spacing: -0.06em; }
 /* Worth 10: two digits need the corner to themselves, or the tail of Q and Щ runs into them. */
-.tile.ten b { transform: translateX(-0.4cqw) scale(0.94); }
-.tile.ten i { right: 0.1cqw; bottom: 0.2cqw; font-size: max(6px, 1.7cqw); letter-spacing: -0.09em; }
+.tile.ten b { transform: translate(-0.6cqw, -0.35cqw) scale(0.9); }
+.tile.ten i { right: 0.05cqw; bottom: 0.05cqw; font-size: max(6px, 1.7cqw); letter-spacing: -0.09em; }
 /* On a phone's board a wide letter (Ж, Ш, Щ, Ю) would touch its value: it steps aside a little. */
 @container (max-width: 480px) {
-  .tile b { transform: translate(-0.35cqw, -0.2cqw) scale(0.96); }
-  .tile.ten b { transform: translate(-0.6cqw, -0.35cqw) scale(0.9); }
-  .tile.ten i { right: 0.05cqw; bottom: 0.05cqw; }
+  .tile:not(.ten) b { transform: translate(-0.35cqw, -0.2cqw) scale(0.96); }
 }
 .tile.bl b { color: var(--blank-ink); }
 .tile.last { background: linear-gradient(var(--last), var(--last-2)); box-shadow: inset 0 0 0 max(1.5px, 0.3cqw) var(--last-ring), 0 0.15cqw 0.35cqw rgba(60, 35, 10, 0.35); }
@@ -221,7 +221,7 @@ svg { display: block; }
 /* A word the dictionary does not know: every tile of it, committed ones too, keeps its own face inside the red ring. */
 .c.bad .tile { z-index: 2; outline: max(2px, 0.38cqw) solid var(--bad); }
 .tile.ghost {
-  background: rgba(248, 235, 201, 0.42); color: rgba(42, 29, 16, 0.6); box-shadow: none;
+  background: rgba(248, 235, 201, 0.42); color: rgba(42, 29, 16, 0.75); box-shadow: none;
   outline: max(1.5px, 0.3cqw) dashed rgba(42, 29, 16, 0.5); outline-offset: calc(-1 * max(1.5px, 0.3cqw)); animation: breathe 1.8s ease-in-out infinite;
 }
 .tile.ghost i { display: none; }
@@ -267,7 +267,7 @@ svg { display: block; }
 /* While I wait for the friend my tiles step back; they stay usable for planning. */
 .rack.wait .rt:not(.well) { filter: brightness(0.86) saturate(0.92); }
 .rt i, .fly i { position: absolute; right: 4px; bottom: 6px; font-style: normal; font-size: calc(var(--t) * 0.22); font-weight: 700; }
-.rt.ten b, .fly.ten b { transform: translateX(-2px); }
+.rt.ten b, .fly.ten b { transform: translate(-3px, -2px) scale(0.95); }
 .rt.ten i, .fly.ten i { right: 2px; font-size: calc(var(--t) * 0.2); letter-spacing: -0.06em; }
 .rt.bl b, .fly.bl b { color: var(--blank-ink); }
 .rt.well { background: rgba(0, 0, 0, 0.16); box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.35); }
@@ -307,7 +307,7 @@ svg { display: block; }
 /* ---- side score sheet (landscape only) ---- */
 .hist { grid-area: hist; display: none; min-height: 0; overflow: hidden; -webkit-mask-image: linear-gradient(transparent, #000 28%); mask-image: linear-gradient(transparent, #000 28%); }
 .hist ol { list-style: none; margin: 0; padding: 0 52px 10px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; }
-.hist li { display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; column-gap: 20px; font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.hist li { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; column-gap: 20px; font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .hist li span { display: flex; justify-content: space-between; align-items: center; gap: 6px; min-height: 18px; }
 .hist li span b { letter-spacing: 0.04em; font-weight: 650; color: var(--ink); overflow: hidden; text-overflow: ellipsis; }
 .hist li:last-child span:has(> *) { color: var(--gold-hi); }

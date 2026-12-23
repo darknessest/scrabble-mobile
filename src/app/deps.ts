@@ -66,6 +66,8 @@ export interface AppDeps {
     onHide(fn: () => void): void;
     /** The page is in view again. */
     onShow(fn: () => void): void;
+    /** The address was here before (a reload, or a tab the browser brought back): it is not a link somebody has just opened. */
+    returning?: boolean;
     /** The home-screen shortcut this page was opened from. */
     launch: 'solo' | 'host' | null;
     copy(text: string): Promise<void>;
