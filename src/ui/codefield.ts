@@ -191,6 +191,7 @@ export function createCodeField(o: { accepts: AppActions['accepts']; join(input:
       return e.clientX >= r.left && e.clientX <= r.right;
     });
     at = i >= 0 && slots[i] ? i : nextEmpty(0);
+    if (at < LEN) hold(); // there is something left to correct
     input.setSelectionRange(input.value.length, input.value.length);
     paint();
   });

@@ -76,6 +76,7 @@ const app = createApp({
     },
     onShow(fn) {
       addEventListener('pageshow', () => fn());
+      addEventListener('focus', () => fn()); // two windows side by side are both visible
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') fn();
       });

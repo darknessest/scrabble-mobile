@@ -304,7 +304,7 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
   const menu = createMenu(a);
   const blank = createBlankPicker(a);
   const unseen = createUnseen(a);
-  const ready = createReady(a);
+  const ready = createReady(ui, say);
   const over = createGameOver(a);
   const announcer = createAnnouncer();
   const screens = { home, join, pair, game };

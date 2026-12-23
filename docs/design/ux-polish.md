@@ -80,6 +80,8 @@ never re-rendered (an incoming state must not close an open picker).
   guest sees them read-only (no chevrons). A change clears both Ready marks; on the guest the changed chip flashes gold (600 ms), a
   soft tick plays and an aria-live region announces it. No toast. Chips lock during the 3-2-1. Each player can tap their own name
   to edit it inline; an empty one asks for a name but never blocks Ready.
+  - A guest who has an unfinished game with another friend would lose it at Go: their Ready asks "New game?" first, as Host does on
+    Home.
   - The friend dropped: their avatar fades, "Waiting for <name>…", and the host gets a button back to the invite (on the same Wi-Fi
     "New code", since the old one is used up).
   - Another guest in the seat has not agreed to anything: the Ready mark of the one before goes. A short reconnect keeps it.
@@ -131,8 +133,8 @@ game remembers. `markRematch` builds the next game from `session.settings`.
   returns, a gold lip grows along the ledge, the tiles hop once in order, and the idle Play wears a thin gold ring. A finger on the
   table skips the hop. The friend's pass or swap is said once in a toast. Solo never dims.
 - **Clock**: from 15 s the digits turn light red and beat once a second, and on my own turn the ledge's lip drains with them. It
-  holds, without its caret and with the time that is left, while the friend is away; a phone that sleeps on either side counts as
-  away, so the host's pocket never costs the guest the turn. Solo holds it until the dictionary is in, while
+  holds, without its caret and with the time that is left, while the friend is away; a phone that sleeps counts as away once the other
+  side has not heard it for some seconds (12 at most), and the host's pocket never costs the guest the turn. Solo holds it until the dictionary is in, while
   the page is hidden, and when a turn nobody touched runs out, so an idle game never ends itself.
 - **At 0:00 a finished word is played**, not lost: with 0.4 s left on my own clock, a word on my board that is complete and in the
   dictionary goes down as if I had tapped Play, also one finished in that last moment. It needs no text: the stamp and the chip

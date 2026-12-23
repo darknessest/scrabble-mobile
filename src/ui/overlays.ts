@@ -5,7 +5,9 @@ import { dictKeyFor } from '../dict/dictionary';
 import { attr, enter, focusOn, h, icon, leaving, list, setIcon, show, text } from './dom';
 import { linkOver, mmss, nameOf, num, points, relink, seats } from './format';
 import { fx } from './fx';
+import { createArming, freshKey, REPLACE, unfinished } from './home';
 import type { IconName } from './icons';
+import type { UiApp } from './index';
 import { animate, countTo, EASE_OUT, once, reduced } from './motion';
 import { createRules } from './rules';
 
@@ -126,7 +128,8 @@ function createRing() {
  * Two-player pre-game gate: avatars and the ring, the rules line (the host edits it until the countdown starts, the guest reads
  * it), Ready, then a status line. Each Ready draws half of the ring, which drains over the 3-2-1 to clock.startsAt.
  */
-export function createReady(a: AppActions): OverlayView & { tick(s: AppState, now: number): number } {
+export function createReady(app: UiApp, say: (line: string) => void): OverlayView & { tick(s: AppState, now: number): number } {
+  const a = app.actions;
   const seat = (nameEl: HTMLElement, ...extra: Node[]) => {
     const ava = h('span', { class: 'ava', 'aria-hidden': 'true' });
     const mark = h('span', { class: 'ok', role: 'img', 'aria-label': 'Ready' }, icon('check', 'ico sm'));
@@ -167,8 +170,12 @@ export function createReady(a: AppActions): OverlayView & { tick(s: AppState, no
   let instead: (() => void) | null = null;
   // The session rev and rules the rules line last showed: Ready consents to those rules, not to a state not yet on screen.
   let shownRules: ShownRules | undefined;
-  const onReady = () => (instead ? instead() : a.ready(shownRules));
+  // A guest's unfinished game with another friend would be replaced at Go, so its Ready asks first. (A host was asked on Home.)
+  const arming = createArming(() => view.update(app.getState()), say);
+  const loses = (s: AppState) => s.role === 'client' && unfinished(s, 'friend');
+  const onReady = () => (instead ? instead() : arming.tap(readyBtn, loses(app.getState()) ? REPLACE : null, () => a.ready(shownRules)));
   const readyBtn = h('button', { class: 'play', onclick: onReady }, readyIcon, readyLabel);
+  freshKey(readyBtn);
   const leave = h('button', { class: 'ib flat back', 'aria-label': 'Leave', onclick: () => a.leave() }, icon('back'));
   const { el, toggle, disable, isOpen } = stage('Get ready', leave, h('div', { class: 'gate' }, p0.el, ring, p1.el), rules.el, readyBtn, status);
   el.classList.add('ready');
@@ -215,7 +222,7 @@ export function createReady(a: AppActions): OverlayView & { tick(s: AppState, no
     window.setTimeout(() => last.remove(), EXIT_MS);
   }
 
-  return {
+  const view: ReturnType<typeof createReady> = {
     el,
     tick,
     isOpen,
@@ -278,7 +285,10 @@ export function createReady(a: AppActions): OverlayView & { tick(s: AppState, no
       instead = face?.run ?? null;
       disable(readyBtn, !face && (ready || !connected || (host && dictState !== 'ready')));
       setIcon(readyIcon, face?.icon ?? 'check');
-      text(readyLabel, face?.label ?? 'Ready');
+      const asking = !face && !ready && arming.is(readyBtn);
+      readyBtn.classList.toggle('armed', asking);
+      text(readyLabel, face?.label ?? (asking ? 'New game?' : 'Ready'));
+      attr(readyBtn, 'aria-label', asking ? REPLACE : null);
       const waits = !connected || (ready && !(s.opponent && session.ready[s.opponent]));
       const now = s.gone ? `${theirs} left` : broken ? (s.link.detail ?? 'Not connected') : waits ? `Waiting for ${theirs}…` : '';
       if (status.textContent !== now) {
@@ -289,6 +299,7 @@ export function createReady(a: AppActions): OverlayView & { tick(s: AppState, no
       toggle(true, readyBtn);
     }
   };
+  return view;
 }
 
 interface ScoreTick {

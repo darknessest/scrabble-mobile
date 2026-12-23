@@ -7,7 +7,7 @@ import type { Action, ApplyResult, Evaluation, GameState, GameView, MoveError, P
 import { dictKeyFor } from '../dict/dictionary';
 import { PROTOCOL_VERSION } from '../net/protocol';
 import type { ClientIntent, ClockInfo, SessionInfo, SessionSettings, WireMessage } from '../net/protocol';
-import { slotOf } from '../storage/persist';
+import { inviteOf, outranks, slotOf } from '../storage/persist';
 import type { SavedSlot, Snapshot } from '../storage/persist';
 import type { AppDeps, Dictionary, Link } from './deps';
 import { ERROR_TEXT, errorText } from './errors';
@@ -356,7 +356,6 @@ export function createApp(deps: AppDeps): App {
       setClock({ startsAt: null });
       // The first move is an advantage: the draw is made only now, so nothing before Go can hint at it.
       game = { ...game, currentPlayer: game.players[deps.random() < 0.5 ? 0 : 1] };
-      link?.seatOpen?.(false);
       commit({ started: true });
     } else {
       playAtBuzzer();
@@ -394,7 +393,8 @@ export function createApp(deps: AppDeps): App {
       game: role === 'client' ? null : game,
       view: role === 'client' ? state.view : null,
       // A host that switched to Same Wi-Fi keeps the room code for switching back, but resumes the method in use.
-      room: state.pair.method === 'relay' ? room : null,
+      room,
+      method: state.pair.method,
       turnMsLeft: state.clock.turnEndsAt === null ? state.clock.heldMs : Math.max(0, state.clock.turnEndsAt - now),
       placements: state.local.placements,
       rackOrder: state.local.rackOrder,
@@ -675,7 +675,10 @@ export function createApp(deps: AppDeps): App {
     // The host judges every word, so its own Ready waits for the session dictionary (the gate disables the button).
     if (state.role === 'host' && player === state.me && !words) return;
     const ready = { ...s.ready, [player]: true };
-    if (Object.values(ready).every(Boolean)) setClock({ startsAt: clock.now() + COUNTDOWN_MS });
+    if (Object.values(ready).every(Boolean)) {
+      setClock({ startsAt: clock.now() + COUNTDOWN_MS });
+      link?.seatOpen?.(false); // from here on the seat is the friend's
+    }
     commit({ ready });
   }
 
@@ -733,7 +736,7 @@ export function createApp(deps: AppDeps): App {
         log(`bad message: ${describe(e)}`);
       }
     });
-    // The room takes any guest until the game starts; from then on the seat is the friend's.
+    // The room takes any guest until the countdown; from then on the seat is the friend's.
     if (state.role === 'host' && state.session) next.seatOpen?.(!state.session.started);
     onLinkStatus(next.status, null);
   }
@@ -801,6 +804,7 @@ export function createApp(deps: AppDeps): App {
     const ready = flags(Object.keys(s.ready), false);
     readyOnLoad = null;
     setClock({ startsAt: null });
+    link?.seatOpen?.(true);
     if (isAuthority()) commit({ ready });
     else set({ session: { ...s, ready } }); // the host's next state says the same
   }
@@ -1095,12 +1099,24 @@ export function createApp(deps: AppDeps): App {
     deps.storage.load().then(
       ({ friend, invite }) => {
         if (gen !== linkGen) return;
-        const theirs = [friend, invite].find((s) => s?.role === 'host' && s.room === room && s.page !== page);
-        if (theirs) restore(theirs);
+        const theirs = [friend, invite].find((s) => s?.role === 'host' && s.room === room);
+        if (theirs && theirs.page !== page) restore(theirs);
         else open();
       },
       () => gen === linkGen && open(),
     );
+  }
+
+  /** A solo game open in two tabs: the one looked at again goes on from the last turn played, whichever tab that was in. */
+  function followSolo() {
+    const seen = game;
+    if (unsaved || !seen) return;
+    deps.storage.load().then(({ solo }) => {
+      const mine = snapshot();
+      if (game !== seen || !solo || !mine || solo.session.id !== mine.session.id) return;
+      const last = (s: Snapshot) => s.game?.history.at(-1)?.at;
+      if (outranks(solo, mine) && last(solo) !== last(mine)) restore(solo);
+    }, () => undefined);
   }
 
   /** Puts a saved session back on the table (or, not started yet, on the pair screen) and looks for the friend again. */
@@ -1136,7 +1152,7 @@ export function createApp(deps: AppDeps): App {
     commit();
     restoreLocal(snap);
     if (!isHost) return;
-    openHostLink(room ? 'relay' : 'manual');
+    openHostLink(room ? (snap.method ?? 'relay') : 'manual');
     if (state.pair.method === 'manual' && !game.ended) set({ screen: 'pair' });
   }
 
@@ -1235,9 +1251,8 @@ export function createApp(deps: AppDeps): App {
       // Read afresh: the game may have gone on in another tab since this one saw it.
       deps.storage.load().then(
         (slots) => {
-          const stored = slots[kind];
-          const further = stored?.session.id === mine.session.id ? stored.session.rev - mine.session.rev : 0;
-          go(stored && (further || stored.savedAt - mine.savedAt) > 0 ? stored : mine);
+          // What this tab knows was read or saved there, so what is there now is as new; only a save that failed is not in it.
+          go((!unsaved && slots[kind]) || mine);
         },
         () => go(mine),
       );
@@ -1487,7 +1502,10 @@ export function createApp(deps: AppDeps): App {
   });
   deps.env.onShow(() => {
     hidden = false;
-    if (state.role === 'solo') recheckClock();
+    if (state.role === 'solo') {
+      recheckClock();
+      followSolo();
+    }
     // Home offers what the saves hold by now: another tab may have played on. (Not when mine did not land: it is the newer one.)
     if (state.role === null && loaded && !unsaved) {
       deps.storage.load().then(({ solo, friend }) => {
@@ -1512,14 +1530,16 @@ export function createApp(deps: AppDeps): App {
       loaded = true;
       if (solo && !state.saved.solo) showSaved('solo', solo);
       if (friend && !state.saved.friend) showSaved('friend', friend);
-      // One older than my game with a friend is of a room I have left for that game.
-      const fresh = !!invite && clock.now() - invite.savedAt < ROOM_MS && invite.savedAt > (friend?.savedAt ?? 0);
-      if (invite && !fresh) clearSlot('invite');
+      // Its game has started, or nobody came. One that is older than my game with a friend may still be open in another tab, so it
+      // stays for its own link, but this page does not begin with it.
+      const recent = !!invite && clock.now() - invite.savedAt < ROOM_MS && !inviteOf(invite, friend);
+      const fresh = recent && invite.savedAt > (friend?.savedAt ?? 0);
+      if (invite && !recent) clearSlot('invite');
       // Opened with the link of a room I already have a place in (my own invite, a guest's reload): that game, not a newcomer. A
       // host never keeps the room in the address, so after a reload it is the guest's, whatever its host in another tab has saved.
       const known =
         state.role === 'client' && !state.session && room
-          ? [fresh ? invite : null, saved.friend].find((s) => s?.room === room && !(deps.env.returning && s.role === 'host'))
+          ? [recent ? invite : null, saved.friend].find((s) => s?.room === room && !(deps.env.returning && s.role === 'host'))
           : null;
       if (known) return restore(known);
       if (state.role) return; // a join link, or a game begun meanwhile

@@ -49,8 +49,8 @@ the exports listed below.
   Same rules as `evaluate` (min length on the main word only, cross words of at least 2), blanks as wildcards. One row search, run on
   the board and on its transpose.
 - `src/workers/endgame.worker.ts` plus `src/app/endgame.ts`: `checkStuck(state, ruVariant): Promise<'stuck' | 'moves' | 'unavailable'>`.
-  Runs only on the host or solo device, only when the bag is empty, once per `sessionId:moveNumber`. It uses a module Worker and
-  falls back to an in-thread scan when Workers are unavailable.
+  Runs only on the host or solo device, only when the bag is empty, once per `sessionId:moveNumber`. It needs a module Worker:
+  without one the answer is `unavailable` and the players end the game by passing. It never runs on the main thread.
 
 ## Dictionaries and storage (src/dict, src/storage, src/platform)
 
@@ -66,17 +66,18 @@ the exports listed below.
   carrying the dictionaries aborts the upgrade, it retries without them. `dict/dictionary.ts` converts a parked dictionary on
   first read.
 - `storage/persist.ts`: `Snapshot { schema: 4, savedAt, role, me, session, game | null, view | null, room | null, turnMsLeft,
-  placements?, rackOrder?, page?, since? }` (the optional fields came later; older builds ignore them), kept under three keys that
+  placements?, rackOrder?, page?, since?, method? }` (the optional fields came later; older builds ignore them), kept under three keys that
   never replace each other: `snapshot:solo`, `snapshot:friend` (a started two-player game, host or client) and `snapshot:invite` (a
-  host game nobody has played on; it is deleted when that game starts). `slotOf` names the slot of a session (null for a client
+  host game nobody has played on; it is deleted when that very game starts). `slotOf` names the slot of a session (null for a client
   before the start: its room is in the URL). `saveSnapshot(snapshot, giveWay)`, `loadSnapshots`, `clearSnapshot(slot)`. A turn just
   played is written without reading first (the page may be closing). Every other save (`giveWay`: on hide, on leaving, tiles laid
   down, a turn that ran out) reads the slot in the same transaction and leaves a newer one alone: the same session with more moves,
   one played on later (`since`) by another `page`, for a guest's copy the host's whole game, and for a
   solo hand nobody has played on any unfinished solo game. A read comes too late in a page that is closing, so `localStorage`
-  names the page that wrote each slot last (`scrabble.writer.*`): that page writes at once. Loading moves the single `snapshot` of
-  earlier versions, and the previous app's `last-session` record, to their slot in the same transaction; a newer save in the slot
-  wins.
+  names the page that wrote each slot last (`scrabble.writer.*`): that page writes at once. A solo tab that is looked at again
+  takes over the last turn played in another one (`followSolo`), so nobody plays on from an old board. Loading moves the single
+  `snapshot` of earlier versions, and the previous app's `last-session` record, to their slot in the same transaction; a save there
+  that is further in the same game, or newer, wins.
 - `platform/sw.ts` + `public/sw.js` (generated precache list via a Vite plugin): `registerServiceWorker(onUpdateReady)`, `applyUpdate()`.
   The whole build, including the worker chunk, is precached on first load. The shell is cache-first. A new version waits until the
   user applies it (there is no unregister-and-reload button); the tab that applies it reloads. The newest previous build's cache
@@ -98,7 +99,7 @@ the exports listed below.
   - `createRelayLink({ relayUrl, room, role, token, iceServers })`: WebSocket signaling through the relay, trickle ICE, automatic ICE
     restart and re-join after drops or reloads. Close code 4003 (role taken by another device) is final, not retried; its text
     "Game is full" is what the pair screen keys on. A host link has `seatOpen(open)`: whether another device may take the client's
-    seat (the store opens it until the game starts). A client link tells the relay when its page is in the background. If a host offer
+    seat (the store opens it until the countdown starts). A client link tells the relay when its page is in the background. If a host offer
     has not connected within 10 s, the host escalates: it asks the relay for TURN servers (`turn-request`; answered `turn` or
     `turn-denied`) and restarts ICE onto them; if that fails too, it switches the link to relay frames (`{t:'game'}` over the relay
     socket) and tells the client with a `fallback` signal. Frames stay for the life of the link, so messages never race across two
@@ -146,7 +147,8 @@ the exports listed below.
   squares was taken.
 - Saved games: `state.saved` offers the solo game (once a turn was played) and the one with a friend on Home. A finished game
   with a friend stays for 30 minutes, for its results and the rematch. An invite younger than that (and than the last game with a
-  friend) is reopened at boot on the pair screen with the same room; leaving it drops it. `?go=solo` and `?go=host` (the manifest's
+  friend) is reopened at boot on the pair screen with the same room; leaving it drops it. A guest whose Ready would replace an
+  unfinished game with another friend is asked first. `?go=solo` and `?go=host` (the manifest's
   shortcuts) are read once in `main.ts` and never replace a game. Resume reads the slot afresh, since another tab may be further. A
   new game asked for before the saves have been read waits for them (`onceLoaded`, at most 1 s), and Home then asks as usual. Home
   reads the slots again each time the page comes back into view.
@@ -156,7 +158,8 @@ the exports listed below.
   address never keeps it), even where the host plays in another tab of the same browser. A host whose seat another tab has taken
   ('Opened elsewhere') gets it back with the game as that tab saved it.
 - A host session keeps its room whatever happens to the internet: `openHostLink('relay')` falls back to the same-Wi-Fi codes only
-  when there is no room yet. Without internet, Retry opens the pair screen (host and guest), which offers the other way;
+  when there is no room yet. The save keeps the room and the method in use side by side, so a game that went over to Same Wi-Fi still
+  has its room after a reload. Without internet, Retry opens the pair screen (host and guest), which offers the other way;
   `showTable` leads back. While nobody has come, the host's Retry shows the code again: the same room, or the same Same Wi-Fi offer.
 - The turn clock runs or is held in one place (`clockHeld` in the store). `clock.heldMs` is the time left while it is held: two
   players, while the other one is away; solo, until the dictionary is in memory, while the page is hidden, and after a turn nobody

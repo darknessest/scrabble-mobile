@@ -16,6 +16,8 @@ export interface Snapshot {
   view: GameView | null;
   /** Relay room code, to re-join after a reload. */
   room: string | null;
+  /** Host: how it was linked last; a game on the same Wi-Fi keeps the room it had. Missing in saves of earlier versions. */
+  method?: 'relay' | 'manual';
   turnMsLeft: number | null;
   /** My tiles laid down but not played yet, and the order of my rack. Missing in saves of earlier versions. */
   placements?: LocalPlacement[];
@@ -51,7 +53,7 @@ const movesOf = ({ game, view }: Snapshot) => (game ?? view)?.moveNumber ?? 0;
  * the whole game, kept by the host, and `snap` only its guest's copy in the same browser; or it is an unfinished solo game and
  * `snap` a new hand nobody has played on yet.
  */
-function outranks(stored: Snapshot, snap: Snapshot): boolean {
+export function outranks(stored: Snapshot, snap: Snapshot): boolean {
   const same = stored.session.id === snap.session.id;
   if (same && stored.game && !snap.game) return true;
   if (stored.page === snap.page) return false;
@@ -98,15 +100,30 @@ export async function saveSnapshot(snapshot: Snapshot, giveWay = false): Promise
       if (slot === 'invite' && friend?.session.id === snapshot.session.id) return null;
     }
     kv.put(snapshot, slotKey(slot));
-    if (slot === 'friend' && snapshot.role === 'host') kv.delete(slotKey('invite'));
     noteWriter(slot, snapshot.page);
     kv.transaction.commit?.(); // now, without a trip back to this page: it may be closing
     return snapshot;
   });
   // It did not land after all: the slot may hold another page's save.
-  saving.catch(() => noteWriter(slot));
+  saving.then(
+    () => {
+      if (slot === 'friend' && snapshot.game) dropInviteOf(snapshot).catch(() => undefined); // loading ignores it too
+    },
+    () => noteWriter(slot),
+  );
   return saving;
 }
+
+/** The invite of a game that has started is used up; one for another room, in another tab, stays. */
+async function dropInviteOf(started: Snapshot): Promise<void> {
+  await idbAtomic('kv', async (kv) => {
+    const invite = usable(await request<unknown>(kv.get(slotKey('invite'))));
+    if (invite && inviteOf(invite, started)) kv.delete(slotKey('invite'));
+  });
+}
+/** Whether this invite is the one `started` began with. */
+export const inviteOf = (invite: Snapshot, started: Snapshot | null): boolean =>
+  !!started && (invite.session.id === started.session.id || (invite.room !== null && invite.room === started.room));
 
 export async function loadSnapshots(): Promise<SavedSlots> {
   let slots: SavedSlots | null = null;
@@ -118,11 +135,14 @@ export async function loadSnapshots(): Promise<SavedSlots> {
       const found: SavedSlots = { solo: usable(solo), friend: usable(friend), invite: usable(invite) };
       slots = found;
       // A save from before the slots, and the previous app's record, move to their slot in this one transaction: the copy is
-      // written before the original goes, and an interruption leaves both as they were. A newer save in the slot wins (a tab
-      // still on the last version can write the old key again).
+      // written before the original goes, and an interruption leaves both as they were. A newer save in the slot wins, and one
+      // further in the same game (a tab still on the last version can write the old key again).
       const move = (snap: Snapshot | null, from: string) => {
         const slot = snap && slotOf(snap);
-        if (slot && (found[slot]?.savedAt ?? -1) < snap.savedAt) {
+        const held = slot && found[slot];
+        const same = held?.session.id === snap?.session.id;
+        const further = held && snap && same ? Number(!!snap.game) - Number(!!held.game) || movesOf(snap) - movesOf(held) : 0;
+        if (slot && (!held || (further || snap.savedAt - held.savedAt) > 0)) {
           found[slot] = snap;
           kv.put(snap, slotKey(slot));
         }
