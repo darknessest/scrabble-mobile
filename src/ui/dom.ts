@@ -20,7 +20,7 @@ addEventListener(
   'keydown',
   (e) => {
     // Typing into a field says nothing about it: a phone's own keyboard sends the same keys.
-    const typing = e.key !== 'Tab' && e.target instanceof Element && e.target.matches('input:not([type="checkbox"])');
+    const typing = e.key !== 'Tab' && e.target instanceof Element && e.target.matches('input:not([type="checkbox"], [type="radio"])');
     if (!typing) keyed = true;
   },
   true

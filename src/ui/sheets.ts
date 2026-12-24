@@ -1,7 +1,7 @@
-import type { AppActions, AppState, DictKey } from '../app/types';
+import type { AppActions, AppState, DictKey, Theme } from '../app/types';
 import type { Language } from '../core/types';
 import { alphabet } from '../core/tiles';
-import { attr, enter, focused, focusOn, h, icon, leaving, list, show, text } from './dom';
+import { attr, byKey, enter, focused, focusOn, h, icon, leaving, list, show, text } from './dom';
 import { entryNodes, mmss, nameOf, nextSecond, num, scoreRows, seats, tallied, unseen } from './format';
 import { canVibrate, fx, primeAudio } from './fx';
 import type { IconName } from './icons';
@@ -12,6 +12,12 @@ const DICTS: [DictKey, string][] = [
   ['en', 'EN'],
   ['ru', 'RU'],
   ['ru-strict', 'RU strict']
+];
+
+const THEMES: [Theme, string][] = [
+  ['auto', 'Auto'],
+  ['light', 'Light'],
+  ['dark', 'Dark']
 ];
 
 export interface SheetView {
@@ -220,6 +226,19 @@ function switchRow(name: IconName, label: string, onToggle: (on: boolean, input:
   return { row, input, showHint };
 }
 
+/** The Menu's theme row: three radio buttons drawn as one segment, the chosen one a tile. */
+function themeRow(onPick: (theme: Theme) => void) {
+  const pick = (value: Theme) => {
+    // Safari shows no focus ring on a radio button that the arrow keys went to.
+    group.classList.toggle('keyed', byKey());
+    onPick(value);
+  };
+  const inputs = THEMES.map(([value]) => h('input', { type: 'radio', name: 'theme', value, onchange: () => pick(value) }));
+  const group = h('span', { class: 'thm' }, ...THEMES.map(([, label], i) => h('label', {}, inputs[i], label)));
+  const row = h('div', { class: 'line', role: 'radiogroup', 'aria-label': 'Theme' }, icon('moon'), h('span', { 'aria-hidden': 'true' }, 'Theme'), group);
+  return { row, set: (theme: Theme) => inputs.forEach((el) => (el.checked = el.value === theme)) };
+}
+
 /** The Menu's head: trouble with the connection first, then whose turn it is (mine, or the friend's name). */
 function headline(s: AppState): { text: string; dot: string; clock?: boolean } {
   if (s.screen !== 'game') return s.diag.online ? { text: 'Online', dot: 'ok' } : { text: 'Offline', dot: '' };
@@ -273,6 +292,7 @@ export function createMenu(a: AppActions): SheetView & { tick(s: AppState, now: 
     flight.row.classList.toggle('off', still);
     flight.showHint(still);
   };
+  const theme = themeRow((pick) => a.setPrefs({ theme: pick }));
   // The setting can change while the Menu is open (no render follows it).
   watchReduced(syncFlight);
   const leave = h('button', { class: 'line danger', onclick: () => a.leave() }, icon('door'), 'Leave game');
@@ -307,6 +327,7 @@ export function createMenu(a: AppActions): SheetView & { tick(s: AppState, now: 
     sound.row,
     vibration?.row ?? null,
     flight.row,
+    theme.row,
     leave,
     adv
   );
@@ -426,6 +447,7 @@ export function createMenu(a: AppActions): SheetView & { tick(s: AppState, now: 
       if (vibration && vibration.input.checked !== s.prefs.haptics) vibration.input.checked = s.prefs.haptics;
       flightPref = s.prefs.scoreFlight;
       syncFlight();
+      theme.set(s.prefs.theme);
 
       updateDicts(s);
       updateConnection(s);

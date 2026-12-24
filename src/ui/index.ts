@@ -4,6 +4,7 @@ import './tiles.css';
 import './lobby.css';
 import './chrome.css';
 import './sheets.css';
+import './dark.css';
 import './contrast.css';
 import type { AppActions, AppState } from '../app/types';
 import { createAnnouncer } from './announce';

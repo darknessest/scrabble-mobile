@@ -3,9 +3,14 @@
 
 @media (prefers-contrast: more) {
   :root { --ink-2: #dbe8df; --line: #8a7748; --tile-edge: #7d5a26; --last-ring: #8f5d07; --scrim: rgba(8, 22, 16, 0.85); }
+  /* By night the lines and the muted text get lighter instead. */
+  :root[data-theme='dark'] {
+    --ink-2: #dbe8df; --paper-2: #ddd2bd; --rule: #857559; --line: #8f7e63; --tile-edge: #7d5a26; --last-ring: #ffc44d; --ghost-ink: #fff; --ghost-line: #fff;
+    --scrim: rgba(2, 9, 6, 0.85);
+  }
   .scrim.heavy { background: rgba(8, 22, 16, 0.93); }
   /* An edge for every control that is only a slightly lighter patch of felt or paper. */
-  .ib, .dock .play, .rc, .swi:not(.native) { outline: 1.5px solid currentColor; outline-offset: -1.5px; }
+  .ib, .dock .play, .rc, .thm, .swi:not(.native) { outline: 1.5px solid currentColor; outline-offset: -1.5px; }
   .swi:not(.native) { outline-color: var(--paper-ink); }
   .ib:focus-visible, .dock .play:focus-visible, .swi:focus-visible, .rc:has(select:focus-visible) { outline: 3px solid var(--gold); outline-offset: 2px; }
   .tile.ghost { animation: none; color: var(--tile-ink); }
@@ -13,7 +18,7 @@
 
 @media (forced-colors: active) {
   /* The board and the tiles are pictures: their colours are the game. So is what shows its state by a background alone. */
-  .board, .rack, .tile, .run, .rt, .fly, .badge, .gain, .lt, .dot, .progress, .dbar, .swi:not(.native), .lang [aria-pressed='true'], .seg [aria-pressed='true'], .cf input { forced-color-adjust: none; }
+  .board, .rack, .tile, .run, .rt, .fly, .badge, .gain, .lt, .dot, .progress, .dbar, .swi:not(.native), .lang [aria-pressed='true'], .seg [aria-pressed='true'], .thm :has(:checked), .cf input { forced-color-adjust: none; }
   .unseen .lt.none { forced-color-adjust: auto; }
   .play, .ib, .rc, .mode, .ghostbtn, .mini, .pill, .bigbtn, .scanbig, .lang button { border: 1px solid ButtonBorder; }
   /* Fields that show their edge and focus by a shadow, which is gone here. */

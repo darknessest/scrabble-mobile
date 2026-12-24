@@ -213,8 +213,9 @@ the exports listed below.
   ticker only ends turns and countdowns.
 - Styles, in load order: `style.css` (theme, shared controls, the game screen's layouts), `flow.css` (overlays, sheets, Home, Join,
   Pair), `tiles.css` (tile motion), `lobby.css` (rules chips, gate, results), `chrome.css` (press feel, scoreboard, dock),
-  `sheets.css` (sheet and screen motion, switches, toasts), `contrast.css` (more contrast, forced colours). `--fs` on the root is the
-  system text size; only sheets, toasts and Home use it.
+  `sheets.css` (sheet and screen motion, switches, toasts), `dark.css` (the night's values for the colours named in `style.css`;
+  the script in `index.html` sets `data-theme`), `contrast.css` (more contrast, forced colours). `--fs` on the root is the system
+  text size; only sheets, toasts and Home use it.
 - Feedback layer:
   - `ui/events.ts`: `diffEvents(prev, next)` turns two consecutive `AppState`s into `UiEvent`s (deal, draw, move, pass, exchange,
     turn, reject, ready, rules, start, link, over). `ui/index.ts` computes them once per frame and hands them to the views and to

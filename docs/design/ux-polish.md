@@ -3,12 +3,12 @@
 Decided 2026-12-21 from a design panel (three Claude Opus proposals judged by two Opus judges, plus a GPT Sol proposal, with web
 research on Wordfeud, Words With Friends 2, Scrabble GO, Letter League, chess.com/lichess and Apple/Material guidance), and
 completed 2026-12-22 after an audit of the running app (45 items; what it turned down is in section 5). The "quiet luxury"
-proposal won both judges; the best ideas of the others are grafted on below. The felt table stays the only theme: every addition
-is something a real table has (a hand that is dealt, tiles with weight, a scorekeeper who counts up, house rules the host can
-change until both players are ready).
+proposal won both judges; the best ideas of the others are grafted on below. The felt table stays the theme, by day and, since
+2026-12-24, by night ("The table by night" in section 2): every addition is something a real table has (a hand that is dealt,
+tiles with weight, a scorekeeper who counts up, house rules the host can change until both players are ready).
 
 Constraints kept from `mockup-rationale.md`: no cards, the game screen never scrolls and the board keeps its size, minimal text,
-the fixed felt palette, 44 px targets, aria labels, `prefers-reduced-motion`.
+the felt palette, 44 px targets, aria labels, `prefers-reduced-motion`.
 
 ## Check sizes
 
@@ -165,6 +165,29 @@ game remembers. `markRematch` builds the next game from `session.settings`.
 - **First game**: after 4 s without input the middle tile leans toward the star and back, once per game, in at most three games,
   never again after the first tile placed, and never with reduced motion.
 
+### The table by night
+
+The same table with the lamp turned down, not an inverted page. The felt is nearly black at its edges, the wood darker, and the
+board's empty squares are walnut instead of cream, with lines a shade below them. The tiles stay ivory, a little calmer, and are
+the brightest things on the board. Triple word is still red, double word rose, triple letter blue and double letter a lighter
+blue, all deep, with light labels. The paper of the sheets is dark, with light ink, and so are the lists of the rule chips where
+the browser draws them (Chromium on a computer). The QR code stays black on white, the one bright thing at night: scanners need it.
+
+- **What rings a word is lighter by night** (green, red, the last move's amber), because it has to show on dark squares instead of
+  cream, and what is written on green and red is dark. Gold is a little calmer. The friend's draft is a pane of ivory light with a
+  light letter.
+- **Contrast**: every text at least 4.5:1, and gold, green and amber rings 3:1 on every square. The red ring has 4.6:1 on a plain
+  square, 3.1 on triple letter, and 2.6 to 2.9 on the other three: a lighter one would be pink. Its cross and the red Play say it too.
+- **How it is built**: `ui/dark.css` holds the night's values for the names `ui/style.css` gives in `:root`, and the few rules whose
+  own colours only work by day. A colour that has to change by night gets a name there, never a second rule elsewhere. It hangs
+  on one attribute, `data-theme` on `<html>`, so the palette is written once.
+- **Safari must be told.** With Adaptive Dark Mode on, iOS 27.3 recolours every light page that does not say which colour
+  schemes it has, and the board came out in odd colours. `<meta name="color-scheme" content="light dark">` keeps its hands off;
+  it has to be in the HTML, as a script adds it too late, and `light` alone does not help. `color-scheme` on `:root` says the
+  same: `light dark` for Auto, `only light` for Light, `only dark` for Dark.
+- **Before the first paint** a few lines in `index.html` put the choice on the page (`scrabble.prefs`), with the browser's bar
+  colours (`theme-color`); the app only calls the same function again.
+
 ## 3. Motion
 
 Timing tokens live in `src/ui/motion.ts` (`T`) and CSS custom properties: ease-out `cubic-bezier(.2,.8,.2,1)`, ease-in
@@ -235,6 +258,9 @@ a second.
   player (section 3). Under `prefers-reduced-motion` it shows off and disabled, with a muted "Off with reduced motion" under its
   label (also the switch's description for screen readers); the stored choice is kept, so turning reduced motion off brings it
   back. The Menu follows the setting live, even while open.
+- **Theme** (Auto, Light, Dark), the row after the switches: radio buttons drawn as one groove with the chosen one as a tile. Auto is
+  the default and follows the system, also while the app is open. It applies at once, is remembered per device and never sent to the
+  other player.
 - **Menu**: "Your turn" with the running clock in its head when it is mine, trouble with the link first; the score sheet with the
   series and the leftover tiles; a waiting update as the first row (and a gold dot on every Menu button).
 - **Unseen tiles**: the bag counter is a button that opens a paper sheet with the alphabet as tiles, each with its remaining count
@@ -264,10 +290,11 @@ a second.
   to where it was; after a touch no ring appears (typing on a phone's own keyboard is not such a key press).
 - **Text size**: sheets, toasts and Home follow the system's (iOS, up to 1.35×). Board, dock and scoreboard fill the screen as they
   are. **More contrast** and Windows' forced colours have their own rules (`ui/contrast.css`).
-- **App icon and launch**: an ivory A on felt, drawn from `scripts/icon.svg` (see `scripts/README.md`), and launch images in
-  the same green, so opening the app never flashes white. The iPhone Duo's is plain felt: iOS stretches one image over both of its
-  screens. The first launch after adding the app still shows white for a moment. Shortcuts on the icon open Solo and Host
-  (Android, desktop); Solo resumes a saved game, and Host stops at Home when a game with a friend is unfinished.
+- **App icon and launch**: an ivory A on felt, drawn from `scripts/icon.svg` (see `scripts/README.md`), and launch images in the
+  day's green, so opening the app never flashes white (iOS keeps the image from when the app was added, whatever the theme). The
+  iPhone Duo's is plain felt: iOS stretches one image over both of its screens. The first launch after adding the app still
+  shows white for a moment. Shortcuts on the icon open Solo and Host (Android, desktop); Solo resumes a saved game, and Host
+  stops at Home when a game with a friend is unfinished.
 
 ## 5. Left out on purpose
 

@@ -34,12 +34,12 @@
 .unseen .lt { position: relative; }
 .unseen .lt i {
   position: absolute; right: 4px; bottom: 4px; font-style: normal; font-size: calc(11px * var(--fs, 1)); font-weight: 700; line-height: 1;
-  color: var(--paper-2); font-variant-numeric: tabular-nums;
+  color: var(--tile-ink-2); font-variant-numeric: tabular-nums;
 }
 .unseen .lt.bl > span[aria-hidden] { color: var(--blank-ink); }
 /* None left: the tile is gone and its letter stays in the empty place. */
 .unseen .lt.none { background: none; box-shadow: inset 0 0 0 1px var(--rule); }
-.unseen .lt.none, .unseen .lt.none > span[aria-hidden] { color: var(--paper-2); }
+.unseen .lt.none, .unseen .lt.none > :is(span[aria-hidden], i) { color: var(--paper-2); }
 
 /* The Menu's read-only rules line sits where the settings chips were, with their spacing above the switch rows. */
 .sheet > .rules { margin: 0 0 6px; }
@@ -50,8 +50,8 @@
 .swi { flex: none; margin: 0 2px 0 0; accent-color: var(--gold); cursor: pointer; }
 .swi:not(.native) {
   -webkit-appearance: none; appearance: none; width: 52px; height: 32px; border-radius: 99px;
-  background: radial-gradient(circle closest-side, #fff calc(100% - 1px), transparent) 3px 3px / 26px 26px no-repeat, rgba(42, 29, 16, 0.2);
-  box-shadow: inset 0 0 0 1px rgba(42, 29, 16, 0.45);
+  background: radial-gradient(circle closest-side, var(--knob) calc(100% - 1px), transparent) 3px 3px / 26px 26px no-repeat, rgba(var(--pencil), 0.2);
+  box-shadow: inset 0 0 0 1px rgba(var(--pencil), 0.45);
   transition: background-position 0.2s var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)), background-color 0.2s;
 }
 .swi:not(.native):checked { background-position: 23px 3px; background-color: var(--gold); }
@@ -61,11 +61,25 @@
 .swi:not(.native):disabled { opacity: 0.45; }
 .swn { display: block; margin-top: 1px; font-size: calc(13px * var(--fs, 1)); font-weight: 500; line-height: 1.25; color: var(--paper-2); }
 
+/* Theme: a groove in the paper with three places, the chosen one a tile. */
+.thm { margin-left: auto; display: flex; gap: 2px; padding: 3px; border-radius: 11px; background: rgba(var(--pencil), 0.08); }
+.thm label {
+  position: relative; min-width: 52px; height: 32px; padding: 0 8px; border-radius: 8px; display: grid; place-items: center; color: var(--paper-2);
+  font-size: calc(14px * var(--fs, 1)); font-weight: 700; cursor: pointer;
+}
+/* The narrowest phones with the largest text: the row stays inside the margin. */
+@media (max-width: 359px) { .thm label { padding: 0 4px; } }
+/* As high as a switch, 44 px to touch. */
+.thm label::before { content: ''; position: absolute; inset: -6px -1px; }
+.thm input { position: absolute; inset: 0; margin: 0; -webkit-appearance: none; appearance: none; outline: none; cursor: inherit; }
+.thm label:has(:checked) { color: var(--tile-ink); background: linear-gradient(var(--tile), var(--tile-2)); box-shadow: inset 0 -3px 0 var(--tile-edge), 0 1px 2px rgba(40, 20, 5, 0.3); }
+.thm label:has(:focus-visible), .thm.keyed label:has(:focus) { z-index: 1; outline: 2px solid var(--gold); outline-offset: 2px; box-shadow: 0 0 0 6px var(--gold-ink); }
+
 /* ---- toasts: float at the top of the screen, never shift layout; toasts.ts places them in a game ---- */
 .toasts { position: fixed; z-index: 40; top: calc(var(--st) + 12px); left: 50%; transform: translateX(-50%); width: max-content; max-width: min(92vw, 460px); display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
 .toast {
   pointer-events: auto; display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 8px 14px; border-radius: 18px;
-  background: rgba(16, 41, 31, 0.94); color: var(--ink); font-size: calc(14px * var(--fs, 1)); font-weight: 650; text-align: left;
+  background: var(--toast); color: var(--ink); font-size: calc(14px * var(--fs, 1)); font-weight: 650; text-align: left;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); animation: toastIn 0.3s ease-out;
 }
 /* Over the board's top rows, for want of free felt: taps reach the squares. */
@@ -124,7 +138,7 @@
   .stg.out .stage, .stg.out .back, .stg.out .scrim { animation: scrimOut 120ms ease-out forwards !important; }
 }
 /* See retint() in dom.ts. */
-.retint { position: fixed; inset: 0; z-index: 99; background: rgba(30, 77, 59, 0.02); pointer-events: none; }
+.retint { position: fixed; inset: 0; z-index: 99; background: var(--strip); pointer-events: none; }
 .retint.top { bottom: auto; height: 20px; }
 .retint.bottom { top: auto; height: 20px; }
 .retint.left { right: auto; width: 20px; }

@@ -1,18 +1,22 @@
-/* Felt-table theme (docs/design/mockup.html). One fixed palette: the table is the theme. */
+/* Felt-table theme (docs/design/mockup.html): the table by day. dark.css sets the same names for the night, so a colour that has to
+   change with it needs a name here. */
 :root {
   --felt: #1e4d3b; --felt-hi: #245a45; --felt-lo: #163c2e; --felt-deep: #10291f;
   --ink: #f3ecda; --ink-2: #b9cfc2;
   --gold: #e8b83d; --gold-hi: #f2cb62; --gold-edge: #b98a1e; --gold-ink: #2a1a0a;
-  --sq: #eee3c6; --line: #cdbb92;
+  --sq: #eee3c6; --sq-ink: var(--gold-ink); --line: #cdbb92; --frame: #2b5c46;
   --tw: #c9302c; --tw-ink: #fff3ee;
   --dw: #f3a9b5; --dw-ink: #7a1e2e;
   --tl: #2c64b0; --tl-ink: #fff;
   --dl: #a9d5ee; --dl-ink: #173a5e;
-  --tile: #f8ebc9; --tile-2: #ebd3a0; --tile-edge: #b98e52; --tile-ink: #2a1d10; --blank-ink: #9b3b2a;
+  --tile: #f8ebc9; --tile-2: #ebd3a0; --tile-edge: #b98e52; --tile-ink: #2a1d10; --blank-ink: #9b3b2a; --tile-ink-2: #6b5b45;
   --last: #fbe29a; --last-2: #f1cf72; --last-ring: #c98a1c;
   --ok: #177a42; --bad: #b3261e; --bad-soft: #f4c7c1; --low: #ffb1a5;
-  --wood: #7a4c2a; --wood-2: #4f2f18;
-  --paper: #f6efde; --paper-ink: #2a1d10; --paper-2: #6b5b45; --rule: #e2d6bc; --margin: #d9736a;
+  --wood: #7a4c2a; --wood-2: #4f2f18; --wood-hi: rgba(255, 255, 255, 0.28);
+  --paper: #f6efde; --paper-ink: #2a1d10; --paper-2: #6b5b45; --rule: #e2d6bc; --margin: #d9736a; --now: #fbefc7; --grab: #d8cbae; --knob: #fff;
+  --pencil: 42, 29, 16; /* the paper's ink for rgba(): what is only shaded on it */
+  --pop: var(--felt-deep); --toast: rgba(16, 41, 31, 0.94);
+  --strip: rgba(30, 77, 59, 0.02); /* felt, for retint() in dom.ts */
   --scrim: rgba(8, 22, 16, 0.62);
   --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif;
   --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
@@ -164,7 +168,7 @@ svg { display: block; }
 .board {
   position: absolute; inset: 0; display: grid; grid-template-columns: repeat(15, 1fr); grid-template-rows: repeat(15, 1fr);
   gap: max(1px, 0.22cqw); padding: max(2px, 0.45cqw); background: var(--line); border-radius: max(3px, 0.8cqw);
-  box-shadow: 0 0 0 max(2px, 0.5cqw) #2b5c46, 0 8px 22px rgba(0, 0, 0, 0.38);
+  box-shadow: 0 0 0 max(2px, 0.5cqw) var(--frame), 0 8px 22px rgba(0, 0, 0, 0.38);
   touch-action: none;
 }
 .c {
@@ -193,7 +197,7 @@ svg { display: block; }
 }
 /* The typing cursor: the next letter goes here, and the word runs on where the arrow points. The arrow is in the ink the square's own
    label is printed in: gold cannot be read on cream. */
-.mark { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; border-radius: inherit; color: var(--gold-ink); box-shadow: inset 0 0 0 max(2px, 0.55cqw) var(--gold); pointer-events: none; }
+.mark { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; border-radius: inherit; color: var(--sq-ink); box-shadow: inset 0 0 0 max(2px, 0.55cqw) var(--gold); pointer-events: none; }
 .c:is(.tw, .dw, .tl, .dl) .mark { color: inherit; }
 .mark .tip { width: 55%; height: 55%; stroke-width: 3.4; transition: rotate 120ms var(--ease-out); }
 .c.down .tip { rotate: 90deg; }
@@ -249,15 +253,16 @@ svg { display: block; }
 .tile.q { animation: pulse 1.2s ease-in-out infinite; }
 .tile[data-lift], .tile[data-land] { opacity: 0.3; }
 /* The word's score while it is built, and the '+N' chip once it is played (tiles.css), sit at the end of the word: above an
-   across word, right of a down word, or on another side that has no letter (data-edge: see wordEnd). */
+   across word, right of a down word, or on another side that has no letter (data-edge: see wordEnd). Right and below it only touches
+   the tile, whose value stands in that corner. */
 .badge, .gain {
   --ax: -50%; --ay: 0px;
   position: absolute; left: 50%; bottom: 88%; translate: var(--ax) var(--ay); padding: 0.35cqw 1cqw; border-radius: 99px;
   font-size: max(10px, 2.5cqw); font-weight: 800; line-height: 1.2; letter-spacing: 0; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none;
 }
-[data-edge='b'] { top: 88%; bottom: auto; }
+[data-edge='b'] { top: 95%; bottom: auto; }
 [data-edge='r'], [data-edge='l'] { --ax: 0px; --ay: -50%; top: 50%; bottom: auto; }
-[data-edge='r'] { left: 88%; }
+[data-edge='r'] { left: 97%; }
 [data-edge='l'] { left: auto; right: 88%; }
 .badge { z-index: 5; background: var(--ok); color: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3); }
 [data-word='unchecked'] .badge { background: var(--gold); color: var(--gold-ink); }
@@ -268,7 +273,7 @@ svg { display: block; }
 .rack::after {
   content: ''; position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; height: 18px; border-radius: 7px; pointer-events: none;
   background: linear-gradient(var(--wood), var(--wood-2));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 -1px 2px rgba(40, 20, 5, 0.35), 0 4px 10px rgba(0, 0, 0, 0.3);
+  box-shadow: inset 0 1px 0 var(--wood-hi), 0 -1px 2px rgba(40, 20, 5, 0.35), 0 4px 10px rgba(0, 0, 0, 0.3);
 }
 /* My turn (two players): a gold lip along the ledge's top edge, for as long as it lasts. The last seconds of any turn of mine
    drain it (rack.ts scales it). */
@@ -321,7 +326,7 @@ svg { display: block; }
 .dock.ex { grid-template-columns: 44px minmax(0, 1fr); }
 .more, .dock .side { display: none; }
 .more { position: relative; }
-.more > .pop { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 9; width: 180px; padding: 6px; border-radius: 14px; background: var(--felt-deep); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45); }
+.more > .pop { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 9; width: 180px; padding: 6px; border-radius: 14px; background: var(--pop); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45); }
 .more > .pop button { width: 100%; height: 44px; display: flex; align-items: center; gap: 12px; padding: 0 10px; border-radius: 10px; font-weight: 650; }
 .more > .pop button:active { background: rgba(243, 236, 218, 0.1); }
 

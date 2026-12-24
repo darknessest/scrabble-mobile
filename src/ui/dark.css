@@ -1,0 +1,33 @@
+/* The table by night: the same felt, wood, paper and ivory with the lamp turned down. The values for the names in style.css, and at
+   the end the few rules whose own colours only work by day. data-theme is set by the script in index.html: what the system says, or
+   the choice in the Menu. contrast.css comes after it and has the last word. */
+:root[data-theme='dark'] {
+  --felt: #0e261c; --felt-hi: #173a2c; --felt-lo: #071610; --felt-deep: #071610;
+  --ink: #ebe3d0; --ink-2: #a2bbae;
+  --gold: #dfb03c; --gold-hi: #e9c361; --gold-edge: #936c17;
+  /* Walnut instead of cream: warm, and dark enough for the tiles to be the light on the board. */
+  --sq: #3a2f24; --sq-ink: var(--gold-hi); --line: #221b14; --frame: #1b4131;
+  --tw: #8f2c28; --tw-ink: #ffe9e3;
+  --dw: #7c4150; --dw-ink: #ffe9ec;
+  --tl: #234a86; --tl-ink: #eaf2ff;
+  --dl: #345a75; --dl-ink: #edf8ff;
+  --tile: #ecdfbd; --tile-2: #dcc592; --tile-edge: #947141; --tile-ink: #22170c; --blank-ink: #842a1c; --tile-ink-2: #5c4d38;
+  --last: #f0ce78; --last-2: #dfb451; --last-ring: #e2a32f;
+  /* What rings a word has to show on the dark squares, so green and red are light here, and what is written on them is dark. */
+  --ok: #4cc07c; --bad: #f96f61; --badge-ink: #1a0d06;
+  --ghost: rgba(236, 223, 189, 0.16); --ghost-ink: #fbf5e6; --ghost-line: rgba(243, 236, 218, 0.6);
+  --wood: #53331c; --wood-2: #2f1c0e; --wood-hi: rgba(255, 255, 255, 0.14);
+  --paper: #2a241c; --paper-ink: #ece3d0; --paper-2: #b3a68f; --rule: #40372b; --margin: #a8554c; --now: #46391b; --grab: #5e5241; --knob: #ece3d0;
+  --pencil: 236, 227, 208;
+  --pop: #1a3b2d; --toast: rgba(29, 62, 48, 0.96);
+  --strip: rgba(14, 38, 28, 0.02);
+  --scrim: rgba(2, 9, 6, 0.62);
+}
+
+[data-theme='dark'] {
+  /* The friend's draft: a pane of ivory light on the dark square, its letter light as well. */
+  .tile.ghost { background: var(--ghost); color: var(--ghost-ink); outline-color: var(--ghost-line); }
+  .badge { color: var(--badge-ink); }
+  /* The deepest felt would be a hole in the board at night. */
+  .gain:not(.bingo) { background: var(--pop); }
+}
