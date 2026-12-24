@@ -2,6 +2,7 @@
 // A touch or pen press that stays put is a tap the moment it ends. The click a browser makes of it comes late, and never while
 // another finger is down, so fast two-thumb play would lose taps. Mouse, keyboard and screen readers keep the plain click.
 
+import { focusOn } from './dom';
 import { animate, EASE_OUT, reduced, T } from './motion';
 
 export type DragSource =
@@ -81,14 +82,20 @@ function outside(r: DOMRect, x: number, y: number): number {
   return Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
 }
 
-/** When the system last took a finger that held a tile (0: it has not since the last touch), and how many tiles are held now. */
+/** When the system last took a finger that held a tile (0: nothing to forgive), and how many tiles fingers hold now. */
 let stolen = 0;
 let held = 0;
+// Whatever the player touches next is meant, and so is the Back after it.
+addEventListener('pointerdown', () => (stolen = 0), true);
 /**
  * Was the Back that has just come made by a finger moving a tile? Where the edge swipe is the system's own (Android), a page cannot
- * decline it; it can only not act on it (index.ts).
+ * decline it; it can only not act on it (index.ts). One swipe is one Back: the next one is wanted.
  */
-export const swipedWithTile = (): boolean => held > 0 || (stolen > 0 && performance.now() - stolen < STOLEN_MS);
+export function swipedWithTile(): boolean {
+  const swiped = stolen > 0 && performance.now() - stolen < STOLEN_MS;
+  stolen = 0;
+  return swiped || held > 0;
+}
 
 /** `layer` hosts the floating tile (it must define the --t tile size and have no transformed ancestor). */
 export function enableDrag(layer: HTMLElement, surfaces: HTMLElement[], hooks: DragHooks): Drag {
@@ -149,11 +156,10 @@ export function enableDrag(layer: HTMLElement, surfaces: HTMLElement[], hooks: D
     const touch = down.pointerType === 'touch';
     const src = hooks.pick(from, down.clientX, down.clientY);
     if (!src && mouse) return;
-    stolen = 0;
-    ours = touch && (!!src || atEdge(down.clientX));
-    if (src) {
+    const guarded = (ours = touch && (!!src || atEdge(down.clientX)));
+    if (src && !mouse) {
       held++;
-      if (!mouse) src.el.dataset.press = ''; // :active may not come once the touchstart is prevented
+      src.el.dataset.press = ''; // :active may not come once the touchstart is prevented
     }
 
     const began = performance.now();
@@ -242,7 +248,7 @@ export function enableDrag(layer: HTMLElement, surfaces: HTMLElement[], hooks: D
 
     const up = (e: PointerEvent) => {
       if (e.pointerId !== down.pointerId) return;
-      if (src && e.type === 'pointercancel') stolen = performance.now();
+      if (src && !mouse && e.type === 'pointercancel') stolen = performance.now();
       finish(e.type === 'pointerup' && !covered() ? e : null);
     };
     // lostpointercapture bubbles: taking capture from the touched tile fires it on that tile, which is not a cancel.
@@ -256,7 +262,7 @@ export function enableDrag(layer: HTMLElement, surfaces: HTMLElement[], hooks: D
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
       surface.removeEventListener('lostpointercapture', lost);
-      if (src) {
+      if (src && !mouse) {
         held--;
         delete src.el.dataset.press;
       }
@@ -293,6 +299,10 @@ export function enableDrag(layer: HTMLElement, surfaces: HTMLElement[], hooks: D
 
     function tap(e: PointerEvent): void {
       if (hooks.tap(from, down.clientX, down.clientY) && !mouse) handled.push({ x: e.clientX, y: e.clientY, at: performance.now() });
+      // The focus would have come here with the mouse events a prevented touch does not make. Left on a button used before (Menu),
+      // it would give that button the next Enter.
+      const el = guarded ? from.closest('button') : null;
+      if (el?.isConnected) focusOn(el);
     }
 
     window.addEventListener('pointermove', move);

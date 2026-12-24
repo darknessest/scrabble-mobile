@@ -127,7 +127,7 @@ game remembers. `markRematch` builds the next game from `session.settings`.
   (`outline.ts`). Gold line: being placed. Green line and `+N`: checked and fine. Gold `+N`: legal, but
   there is no dictionary to look it up in. Red line around the whole word with a cross: not in the dictionary, shown only after 700 ms
   without another tile. Play is muted while the word is unfinished but answers a tap: red tiles, a shake and the reason, until the
-  next tile. Badge and `+N` chip sit above an across word and right of a down word; where a letter stands there they take the other
+  next tile. The line around mine lies over the last move's. Badge and `+N` chip sit above an across word and right of a down word, clear of the tile's value; where a letter stands there they take the other
   side, so they never hide one, and the square the word grows into only when both are taken.
 - **Planning**: tiles placed during the friend's turn stay when the turn changes, unless one of their squares was taken (then the
   whole word comes home). They are judged like any other word.
@@ -208,10 +208,10 @@ a second.
 | Tiles going home (Recall, a swap, a taken square) | Glide from their board cells into their rack slots, 200 ms, 25 ms stagger. |
 | My exchange | The picked tiles sink behind the ledge, 180 ms, 25 ms stagger; the rest close up 130 ms after the last of them has started, so no two lie on each other, and the new ones are set down (290 ms). |
 | Your move accepted | Tiles stamp (1 → 1.05 → 1, 150 ms, 35 ms stagger in reading order) and take the last-move face. |
-| Opponent's move | Tiles drop in (scale 1.2 → 1, opacity from 0 or from the ghost's), 180 ms, 60 ms stagger. |
+| Opponent's move | Tiles drop in (scale 1.2 → 1, opacity from 0 or from the ghost's), 180 ms, 60 ms stagger; the line fades in around the word (200 ms) as the last one lands. |
 | Score | A `+N` chip pops at the end of the word (120 ms). With **Score flight** on (the default) it holds there to be read (200 ms), then flies to the scorer's plaque score (my word to mine, the opponent's to theirs) in 560 ms: on the way it swells so its digits are 20 px (at most twice their size) between 30 % and 70 % of the flight, draws in to 70 % of the score's height and dissolves into it over the last 120 ms. The plaque counts up (380 ms) and bumps, its last-turn line changes, and the word appears in the landscape list, as the chip lands, not before: about 1.3–1.55 s from stamp to bump for my words, about 1.7 s for a seven-tile word of the opponent's. Words in quick succession fly in the order played, at least 160 ms apart, and each landing counts to the score with that word in it. Catching up on several moves at once (a phone that was asleep), only the newest word flies; earlier ones appear together, within a seven-tile word's time, and their points count at once, or with the chip where it flies to the same plaque. The chip flies as a copy in a fixed layer above the board and plaques (no pointer events, measured at flight start); a hidden tab, a resize or rotation mid-flight, reduced motion switched on, a sheet, leaving the game or a new game lands every flight at once. With the switch off or under reduced motion: the chip rises in place and fades (≈800 ms; reduced motion: still, then fades) and the plaque counts up at once. Screen readers get the final value at once. Bingo: gold chip (in flight too) plus a light sheen across the seven tiles. No overlay text, no confetti, no sound of its own. |
 | Live score badge | Re-pops when its value changes while building a word. |
-| Invalid Play | Pending tiles shake (±3 px, 280 ms). |
+| Invalid Play | The word shakes with its line (±3 px, 280 ms), tiles that lay there before included. |
 | My turn arrives | 120 ms after the friend's chip has landed (200 ms after a pass or without a flight): light returns to the rack (220 ms), the ledge's lip grows from its middle (320 ms), the tiles hop 6 px in order (260 ms, 30 ms stagger). Reduced motion: light and lip switch. |
 | Turn change | The plaque underline draws from the outer edge (220 ms). Pass / exchange / timeout show a small icon rising from that player's plaque. |
 | Last 15 s | The digits beat (1 → 1.08, 300 ms) with every new second; the lip drains, by the second under reduced motion. |
@@ -246,7 +246,8 @@ a second.
   `pointerdown` does not count), resumed whenever it is not running, suspended while the page is hidden. Turning Sound on plays a
   preview on that same tap. Nothing plays while hidden; `fx` never throws. After a visit to another app or a call iOS may hand back a
   context that never resumes, or one that says it runs and is silent, so the first tap after a return replaces the context (the
-  voices are kept), as does the first one after its clock was found standing still.
+  voices are kept, and the old one closes once what it still plays has ended), as does the first one after its clock was found
+  standing still.
 - Events: pick, place, rack, recall, shuffle, commit, reveal (doubles as the your-turn cue), bingo, invalid, exchange, pass/timeout,
   your-turn ding (only when the turn came back without a reveal), deal, countdown ticks, last-10-seconds clock on your own turn,
   ready / rules tick, guest joined / link lost / restored (not for a drop under 1.5 s), win (in solo only a new best), lose/draw.

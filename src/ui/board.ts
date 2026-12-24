@@ -459,8 +459,11 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
       return rects;
     },
     shake() {
-      for (const cell of cells) if (cell.key.startsWith('pend|')) beat(cell.tile, 'shake', T.dur.shake + SLACK, 'tShake');
-      for (const line of outlines.of('pend')) once(line, 'shake', T.dur.shake + SLACK, 'tShake');
+      // A word that does not count shakes as one: its line goes around the tiles that were there before as well.
+      cells.forEach((cell, i) => {
+        if (cell.key.startsWith('pend|') || bad.has(i)) beat(cell.tile, 'shake', T.dur.shake + SLACK, 'tShake');
+      });
+      for (const line of [...outlines.of('pend'), ...outlines.of('bad')]) once(line, 'shake', T.dur.shake + SLACK, 'tShake');
     },
     focusSquare: () => focusOn(cells[focus].btn),
     setCursor,

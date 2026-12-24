@@ -6,6 +6,9 @@ const N = BOARD_SIZE;
 /** What an outline says of its tiles: mine, not played yet; the move just made; a word that does not count. */
 export type OutlineKind = 'pend' | 'last' | 'bad';
 
+/** The red line first: my own tiles inside it need no other. */
+const KINDS = ['bad', 'last', 'pend'] as const;
+
 interface Run {
   x: number;
   y: number;
@@ -59,7 +62,7 @@ export function createOutlines(): Outlines {
       Object.assign(now, sets);
       const want = new Map<string, { run: Run; kind: OutlineKind }>();
       const bad = runsOf(now.bad);
-      for (const kind of ['bad', 'last', 'pend'] as const) {
+      for (const kind of KINDS) {
         for (const run of kind === 'bad' ? bad : runsOf(now[kind])) {
           // My tiles in a word that does not count are inside its line already.
           if (kind !== 'bad' && bad.some((b) => covers(b, run))) continue;
@@ -75,8 +78,9 @@ export function createOutlines(): Outlines {
       // The line around the same squares only changes its colour (my word is accepted); one that grows by a letter stays itself.
       const same = new Map([...want.keys()].map((key) => [key, take((r) => r.key === key)]));
       for (const [key, { run, kind }] of want) {
-        const line = same.get(key) ?? take((r) => r.kind === kind) ?? el.appendChild(h('i'));
-        line.className = `run ${kind}`;
+        const line = same.get(key) ?? take((r) => r.kind === kind) ?? el.appendChild(h('i', { class: 'run' }));
+        // Only the kind changes: a shake or a fade that runs on the line goes on (every render draws twice, update() and judge()).
+        for (const k of KINDS) line.classList.toggle(k, k === kind);
         line.style.gridArea = `${run.y + 1} / ${run.x + 1} / span ${run.down ? run.n : 1} / span ${run.down ? 1 : run.n}`;
         shown.push({ el: line, key, kind });
       }

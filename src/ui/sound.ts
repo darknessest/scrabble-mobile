@@ -29,8 +29,11 @@ let suspect = false;
 let checking = false;
 /** A context that has not started, or whose clock has not moved, after this long (ms) is dead. Bluetooth headphones may take a while. */
 const START_MS = 1500;
-/** What a replaced context may still play has this long (ms) to end. */
+/** A replaced context is closed after this long (ms), or when what it still plays has ended (bingo and the end of a game ring on). */
 const TAIL_MS = 1000;
+const TAIL_MAX_MS = 5000;
+/** When the last sound planned so far ends, on the clock of the context. */
+let busy = 0;
 /** Sources started by schedule() and not yet ended, with their gain stage. */
 const live = new Map<AudioBufferSourceNode, GainNode>();
 /** Bumped by silence(): a cue waiting on a resume plays only if no hide or mute came in between. */
@@ -76,10 +79,12 @@ function ensure(): Ctx | null {
 /** Lets go of the context; the next activation event makes a new one. */
 function retire(): void {
   const old = ctx;
+  const tail = old ? (busy - old.currentTime) * 1000 + 100 : 0;
   ctx = master = null;
   suspect = false;
+  busy = 0;
   if (!old || old.state === 'closed') return;
-  window.setTimeout(() => void old.close().catch(() => undefined), TAIL_MS);
+  window.setTimeout(() => void old.close().catch(() => undefined), Math.min(TAIL_MAX_MS, Math.max(TAIL_MS, tail)));
 }
 
 /** Looks a moment later whether the context really runs. */
@@ -119,6 +124,7 @@ function unlock(): void {
 /** Stops and drops every scheduled source (ended may not fire while suspended, so they are disconnected here). */
 function silence(): void {
   gen++;
+  busy = 0;
   for (const [src, g] of live) {
     try {
       src.onended = null;
@@ -224,7 +230,9 @@ function schedule(c: Ctx, hits: Hit[]): void {
         // never throws
       }
     };
-    src.start(now + Math.max(0, hit.at ?? 0));
+    const at = now + Math.max(0, hit.at ?? 0);
+    src.start(at);
+    busy = Math.max(busy, at + buf.duration / src.playbackRate.value);
     live.set(src, g);
   }
 }
