@@ -175,8 +175,7 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
     const btn = h(
       'button',
       { class: `c${prem ? ` ${prem.cls}` : ''}`, 'data-i': i, tabindex: i === START ? 0 : -1, 'aria-label': emptyLabel },
-      prem ? h('span', { class: `g${p === 'CENTER' ? ' star' : ''}`, 'aria-hidden': 'true' }, prem.mark) : null,
-      tile
+      prem ? h('span', { class: `g${p === 'CENTER' ? ' star' : ''}`, 'aria-hidden': 'true' }, prem.mark) : null
     );
     cells.push({ btn, tile, letter, value, emptyLabel, label: emptyLabel, key: '' });
     grid.append(btn);
@@ -264,6 +263,8 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
     if (cell.key === key) return;
     const wasPending = !!look?.id && cell.key.startsWith(`pend|${look.id}|`);
     cell.key = key;
+    // Put in with its first letter: 225 hidden tiles would nearly double what the browser restyles with every sheet.
+    if (look && !cell.tile.isConnected) cell.btn.prepend(cell.tile);
     cell.tile.hidden = !look;
     cell.btn.classList.toggle('full', !!look);
     if (!look) {
