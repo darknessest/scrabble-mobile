@@ -175,12 +175,12 @@ svg { display: block; }
 @media (any-hover: hover) {
   .armed .c:not(.full) { cursor: pointer; }
 }
-/* Looks like auto, as nothing in an empty square reaches out of it. But Chromium lays the board out afresh when auto turns into the 3 of
+/* Looks like auto, as nothing in an empty square reaches out of it. But Chromium lays the board out afresh when auto turns into the 4 of
    a drop target (below), with every square a dragged tile crosses. */
 .c:not(.full, .cur) { z-index: 0; }
-.c:focus-visible { outline-offset: 0; z-index: 3; box-shadow: none; }
+.c:focus-visible { outline-offset: 0; z-index: 4; box-shadow: none; }
 .rt:focus-visible { outline-offset: 0; }
-.c:focus-visible::after, .rt:focus-visible::after { content: ''; position: absolute; inset: -4px; z-index: 6; border: 2px solid var(--gold-ink); border-radius: 4px; pointer-events: none; }
+.c:focus-visible::after, .rt:focus-visible::after { content: ''; position: absolute; inset: -4px; z-index: 7; border: 2px solid var(--gold-ink); border-radius: 4px; pointer-events: none; }
 .c.tw { background: var(--tw); color: var(--tw-ink); }
 .c.dw { background: var(--dw); color: var(--dw-ink); }
 .c.tl { background: var(--tl); color: var(--tl-ink); }
@@ -193,47 +193,60 @@ svg { display: block; }
 }
 /* The typing cursor: the next letter goes here, and the word runs on where the arrow points. The arrow is in the ink the square's own
    label is printed in: gold cannot be read on cream. */
-.mark { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; border-radius: inherit; color: var(--gold-ink); box-shadow: inset 0 0 0 max(2px, 0.55cqw) var(--gold); pointer-events: none; }
+.mark { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; border-radius: inherit; color: var(--gold-ink); box-shadow: inset 0 0 0 max(2px, 0.55cqw) var(--gold); pointer-events: none; }
 .c:is(.tw, .dw, .tl, .dl) .mark { color: inherit; }
 .mark .tip { width: 55%; height: 55%; stroke-width: 3.4; transition: rotate 120ms var(--ease-out); }
 .c.down .tip { rotate: 90deg; }
 .c.cur .g, .c.full .tip { visibility: hidden; }
 /* Drop target: the square keeps its premium colour (and shows its label even on small boards); the gold ring runs outside it, so
    it shows around the tile that floats over it. */
-.c[data-drop] { z-index: 3; box-shadow: 0 0 0 max(2px, 0.45cqw) var(--gold); }
+.c[data-drop] { z-index: 4; box-shadow: 0 0 0 max(2px, 0.45cqw) var(--gold); }
 .tile {
   position: absolute; inset: 0; z-index: 1; border-radius: max(2px, 0.55cqw); display: grid; place-items: center;
   background: linear-gradient(var(--tile), var(--tile-2)); color: var(--tile-ink); font-weight: 800; font-size: 4.3cqw; line-height: 1;
   box-shadow: inset 0 calc(-1 * max(1.5px, 0.35cqw)) 0 var(--tile-edge), 0 0.15cqw 0.35cqw rgba(60, 35, 10, 0.35);
 }
-.tile i { position: absolute; right: 0.2cqw; bottom: 0.28cqw; font-style: normal; font-size: clamp(6px, 2.05cqw, max(8px, 1.7cqw)); font-weight: 700; letter-spacing: -0.06em; }
+.tile i { position: absolute; right: 0.5cqw; bottom: 0.62cqw; font-style: normal; font-size: clamp(6px, 2.05cqw, max(8px, 1.7cqw)); font-weight: 700; letter-spacing: -0.06em; }
 /* Worth 10: two digits need the corner to themselves, or the tail of Q and Щ runs into them. */
 .tile.ten b { transform: translate(-0.6cqw, -0.35cqw) scale(0.9); }
-.tile.ten i { right: 0.05cqw; bottom: 0.05cqw; font-size: max(6px, 1.7cqw); letter-spacing: -0.09em; }
-/* On a phone's board a wide letter (Ж, Ш, Щ, Ю) would touch its value: it steps aside a little. */
+.tile.ten i { right: 0.42cqw; bottom: 0.5cqw; font-size: max(6px, 1.7cqw); letter-spacing: -0.09em; }
+/* On a phone's board a letter would touch its value, the wide ones (Ж, Ш, Щ, Ы, Ю, W) most of all: it steps aside a little. */
 @container (max-width: 480px) {
   .tile:not(.ten) b { transform: translate(-0.35cqw, -0.2cqw) scale(0.96); }
+  .tile.wide:not(.ten) b { transform: translate(-0.6cqw, -0.35cqw) scale(0.9); }
 }
+.tile.wide.ten b { transform: translate(-0.85cqw, -0.5cqw) scale(0.84); }
 .tile.bl b { color: var(--blank-ink); }
-.tile.last { background: linear-gradient(var(--last), var(--last-2)); box-shadow: inset 0 0 0 max(1.5px, 0.3cqw) var(--last-ring), 0 0.15cqw 0.35cqw rgba(60, 35, 10, 0.35); }
-/* My word in progress. Gold means "being placed", green "checked and fine", red "does not count" (data-word: see WordLook).
-   .pend comes first there: when data-word changes, Chromium restyles all that has the first class named, and every square has a .tile. */
-.tile.pend {
-  --ring: var(--gold);
-  z-index: 2; transform: translateY(-0.25cqw); touch-action: none; cursor: grab;
-  box-shadow: 0 0 0 max(2px, 0.38cqw) var(--ring), inset 0 calc(-1 * max(1.5px, 0.35cqw)) 0 var(--tile-edge), 0 0.5cqw 0.9cqw rgba(0, 0, 0, 0.35);
+.tile.last { z-index: 3; background: linear-gradient(var(--last), var(--last-2)); box-shadow: inset 0 calc(-1 * max(1.5px, 0.35cqw)) 0 var(--last-ring); }
+/* My word in progress stands a little higher than the board, and so does all of a word that does not count. */
+.tile.pend, .tile.q, .c.bad .tile { z-index: 3; transform: translateY(-0.25cqw); }
+.tile.pend, .tile.q { box-shadow: inset 0 calc(-1 * max(1.5px, 0.35cqw)) 0 var(--tile-edge); }
+.tile.pend { touch-action: none; cursor: grab; }
+/* One line around the tiles that belong together (outline.ts), over the squares and under the faces of those tiles. Gold means "being
+   placed", green "checked and fine", red "does not count" (data-word: see WordLook); amber is the move just made. */
+.runs {
+  position: absolute; inset: 0; display: grid; grid-template-columns: repeat(15, 1fr); grid-template-rows: repeat(15, 1fr);
+  gap: max(1px, 0.22cqw); padding: max(2px, 0.45cqw); pointer-events: none;
 }
-[data-word='ok'] .pend.tile { --ring: var(--ok); }
-[data-word='refused'] .pend.tile { --ring: var(--bad); }
-/* A word the dictionary does not know: every tile of it, committed ones too, keeps its own face inside the red ring. */
-.c.bad .tile { z-index: 2; outline: max(2px, 0.38cqw) solid var(--bad); }
+.run {
+  --ring: var(--gold); --w: max(2px, 0.45cqw);
+  z-index: 2; border-radius: max(2px, 0.55cqw); background: var(--line); transform: translateY(-0.25cqw); transition: box-shadow 160ms ease-out;
+  box-shadow: 0 0 0 var(--w) var(--ring), 0 0.6cqw 1.1cqw var(--w) rgba(0, 0, 0, 0.32);
+}
+.run.last {
+  --ring: var(--last-ring); --w: max(1.5px, 0.35cqw);
+  background: var(--last-2); background: color-mix(in srgb, var(--last-ring) 50%, var(--last-2)); transform: none;
+  box-shadow: 0 0 0 var(--w) var(--ring), 0 0.2cqw 0.5cqw var(--w) rgba(60, 35, 10, 0.3);
+}
+[data-word='ok'] .run.pend { --ring: var(--ok); }
+[data-word='wrong'] .run.pend, [data-word='refused'] .run.pend, .run.bad { --ring: var(--bad); }
 .tile.ghost {
   background: rgba(248, 235, 201, 0.42); color: rgba(42, 29, 16, 0.75); box-shadow: none;
   outline: max(1.5px, 0.3cqw) dashed rgba(42, 29, 16, 0.5); outline-offset: calc(-1 * max(1.5px, 0.3cqw)); animation: breathe 1.8s ease-in-out infinite;
 }
 .tile.ghost i { display: none; }
 @keyframes breathe { 50% { opacity: 0.55; } }
-.tile.q { z-index: 2; box-shadow: 0 0 0 max(2px, 0.38cqw) var(--gold), 0 0.5cqw 0.9cqw rgba(0, 0, 0, 0.35); animation: pulse 1.2s ease-in-out infinite; }
+.tile.q { animation: pulse 1.2s ease-in-out infinite; }
 .tile[data-lift], .tile[data-land] { opacity: 0.3; }
 /* The word's score while it is built, and the '+N' chip once it is played (tiles.css), sit at the end of the word: above an
    across word, right of a down word, or on another side that has no letter (data-edge: see wordEnd). */
@@ -246,7 +259,7 @@ svg { display: block; }
 [data-edge='r'], [data-edge='l'] { --ax: 0px; --ay: -50%; top: 50%; bottom: auto; }
 [data-edge='r'] { left: 88%; }
 [data-edge='l'] { left: auto; right: 88%; }
-.badge { z-index: 4; background: var(--ok); color: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3); }
+.badge { z-index: 5; background: var(--ok); color: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3); }
 [data-word='unchecked'] .badge { background: var(--gold); color: var(--gold-ink); }
 [data-word='wrong'] .badge, [data-word='refused'] .badge { background: var(--bad); }
 

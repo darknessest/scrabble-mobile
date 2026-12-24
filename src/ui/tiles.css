@@ -42,8 +42,12 @@
 .tile.reveal { animation: tReveal 180ms var(--ease-out) calc(var(--i, 0) * var(--stg-reveal, 60ms)) backwards; }
 @keyframes tReveal { from { scale: 1.2; opacity: var(--o0, 0); } }
 
+/* The line around the friend's word appears as its last tile lands. */
+.run.drawn { animation: runIn 200ms ease-out var(--at, 0ms) backwards; }
+@keyframes runIn { from { opacity: 0; } }
+
 /* Invalid Play: the pending tiles shake, three decaying swings. So does the typing cursor's arrow at a letter I do not hold. */
-.tile.shake, .tip.shake { animation: tShake 280ms linear; }
+.tile.shake, .run.shake, .tip.shake { animation: tShake 280ms linear; }
 @keyframes tShake {
   14% { translate: -3px 0; }
   28% { translate: 3px 0; }
@@ -82,7 +86,7 @@
 }
 
 /* '+N' gain chip: pops where the live badge sat (style.css places both), holds, then rises and fades (about 800 ms). */
-.gain { z-index: 5; background: var(--felt-deep); color: var(--gold-hi); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35); animation: tGain 800ms var(--ease-out) var(--gd, 0ms) both; }
+.gain { z-index: 6; background: var(--felt-deep); color: var(--gold-hi); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35); animation: tGain 800ms var(--ease-out) var(--gd, 0ms) both; }
 .gain.bingo { background: var(--gold); color: var(--gold-ink); }
 @keyframes tGain {
   from { scale: 0.6; opacity: 0; }
@@ -106,7 +110,7 @@
 @media (prefers-reduced-motion: reduce) {
   .rt:not(.well):not(.sel):not(.x):active { transform: none; filter: brightness(0.94); }
   /* A refusal is said by a blink instead of a shake. */
-  .tile.shake, .tip.shake, .wells.shake { animation-duration: 280ms !important; }
+  .tile.shake, .run.shake, .tip.shake, .wells.shake { animation-duration: 280ms !important; }
   @keyframes tShake { 50% { opacity: 0.3; } }
   .rt.rise, .tile.land, .tile.reveal { animation-duration: 120ms !important; animation-timing-function: ease-out !important; }
   @keyframes rtRise { from { opacity: 0; } }
