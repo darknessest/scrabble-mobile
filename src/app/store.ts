@@ -7,7 +7,7 @@ import type { Action, ApplyResult, Evaluation, GameState, GameView, MoveError, P
 import { dictKeyFor } from '../dict/dictionary';
 import { PROTOCOL_VERSION } from '../net/protocol';
 import type { ClientIntent, ClockInfo, SessionInfo, SessionSettings, WireMessage } from '../net/protocol';
-import { inviteOf, outranks, slotOf } from '../storage/persist';
+import { byHand, inviteOf, lastAt, outranks, slotOf } from '../storage/persist';
 import type { SavedSlot, Snapshot } from '../storage/persist';
 import type { AppDeps, Dictionary, Link } from './deps';
 import { ERROR_TEXT, errorText } from './errors';
@@ -161,7 +161,7 @@ export function createApp(deps: AppDeps): App {
   let room: string | null = null;
   const saved: Record<SavedKind, Snapshot | null> = { solo: null, friend: null }; // what Home can resume
   const page = Math.random().toString(36).slice(2); // names the saves of this page (deps.random deals the tiles)
-  let since = 0; // when this page last took up the session or played a turn
+  let since = 0; // when this page last took up the session or saw a turn played
   let loaded = false; // the saved games have been read
   let unsaved = false; // the last save failed, and the player has been told
   let armedFor = '';
@@ -424,19 +424,20 @@ export function createApp(deps: AppDeps): App {
   }
 
   /**
-   * `turned`: a turn has just been played here, which counts whatever another tab did. Any other save gives way to a newer one
-   * (one of a turn that ran out or was played at the buzzer too: a window left open plays on by itself); `kept` then gets the one
-   * that stayed.
+   * Saves the session, unless another tab or window has saved a newer one. `kept` then gets that one, and a solo game on the table
+   * goes on from there. `leaving`: the page may be closing.
    */
-  function persistNow({ turned = false, kept }: { turned?: boolean; kept?: (stored: Snapshot) => void } = {}): Snapshot | null {
+  function persistNow({ leaving = false, kept }: { leaving?: boolean; kept?: (stored: Snapshot) => void } = {}): Snapshot | null {
     if (persistTimer !== null) clock.clearTimeout(persistTimer);
     persistTimer = null;
     const snap = snapshot();
     if (!snap || !slotOf(snap)) return snap;
-    deps.storage.save(snap, !turned).then(
+    deps.storage.save(snap, leaving).then(
       (stored) => {
         unsaved = false;
-        if (stored && stored !== snap) kept?.(stored);
+        if (!stored || stored === snap) return;
+        kept?.(stored);
+        if (!hidden && follow(stored)) toast('Played on elsewhere');
       },
       (e) => {
         log(`save failed: ${describe(e)}`);
@@ -592,11 +593,9 @@ export function createApp(deps: AppDeps): App {
     if (state.role === 'host' && state.opponent) {
       send({ t: 'state', v: PROTOCOL_VERSION, session, view: toView(game, state.opponent), clock: clockInfo() });
     }
-    // A finished turn is saved at once: a save started while the page goes away may not land (WebKit).
-    const last = game.history.at(-1);
-    const played = turned && !buzzing && !!last && !(last.type === 'pass' && last.timeout);
-    if (played) since = clock.now();
-    if (turned) persistNow({ turned: played });
+    // A window left open plays on by itself: a turn that ran out, or was played at the buzzer, does not make this the latest game.
+    if (turned && !buzzing && byHand(game.history.at(-1))) since = clock.now();
+    if (turned) persistNow();
     else persistSoon();
     checkEndgame();
   }
@@ -954,7 +953,12 @@ export function createApp(deps: AppDeps): App {
         });
         const first = resync;
         resync = false;
+        const prev = state.view;
+        if (prev && msg.view.moveNumber > prev.moveNumber && byHand(msg.view.history.at(-1))) since = now;
         showView(msg.view, !first);
+        // Back in the game I had to leave for the host's new code: with my tiles where they were.
+        const { friend } = saved;
+        if (!prev && friend?.role === 'client' && friend.session.id === msg.session.id) restoreLocal(friend);
         if (first) sendDraft(); // the host forgot my ghost tiles with the old link
         ensureSessionDict(msg.session.settings);
         return persistSoon();
@@ -1046,7 +1050,7 @@ export function createApp(deps: AppDeps): App {
     set({ saved: { ...state.saved, [kind]: entry } });
   }
 
-  const clearSlot = (slot: SavedSlot, session?: string) => deps.storage.clear(slot, session).catch((e) => log(`clear failed: ${describe(e)}`));
+  const clearSlot = (slot: SavedSlot, session: string | undefined) => deps.storage.clear(slot, session).catch((e) => log(`clear failed: ${describe(e)}`));
 
   /**
    * Drops the session (link, timers, game), saved in its own slot on the way out. An invite nobody played on is dropped. `next`: the
@@ -1129,12 +1133,16 @@ export function createApp(deps: AppDeps): App {
   function followSolo() {
     const seen = game;
     if (unsaved || !seen) return;
-    deps.storage.load().then(({ solo }) => {
-      const mine = snapshot();
-      if (game !== seen || !solo || !mine || solo.session.id !== mine.session.id) return;
-      const last = (s: Snapshot) => s.game?.history.at(-1)?.at;
-      if (outranks(solo, mine) && last(solo) !== last(mine)) restore(solo);
-    }, () => undefined);
+    deps.storage.load().then(({ solo }) => game === seen && solo && follow(solo), () => undefined);
+  }
+
+  /** Takes over my solo game as another tab or window has saved it, when it was played on there. */
+  function follow(theirs: Snapshot): boolean {
+    const mine = snapshot();
+    if (mine?.role !== 'solo' || theirs.session.id !== mine.session.id) return false;
+    if (!outranks(theirs, mine) || lastAt(theirs) === lastAt(mine)) return false;
+    restore(theirs);
+    return true;
   }
 
   /** Puts a saved session back on the table (or, not started yet, on the pair screen) and looks for the friend again. */
@@ -1516,7 +1524,7 @@ export function createApp(deps: AppDeps): App {
   deps.env.onHide(() => {
     hidden = true;
     if (state.role === 'solo') recheckClock();
-    persistNow();
+    persistNow({ leaving: true });
   });
   deps.env.onShow(() => {
     hidden = false;
@@ -1556,7 +1564,7 @@ export function createApp(deps: AppDeps): App {
       // stays for its own link, but this page does not begin with it.
       const recent = !!invite && clock.now() - invite.savedAt < ROOM_MS && !inviteOf(invite, friend);
       const fresh = recent && invite.savedAt > (friend?.savedAt ?? 0);
-      if (invite && !recent) clearSlot('invite');
+      if (invite && !recent) clearSlot('invite', invite.session.id);
       // Opened with the link of a room I already have a place in (my own invite, a guest's reload): that game, not a newcomer. A
       // host never keeps the room in the address, so after a reload it is the guest's, whatever its host in another tab has saved.
       const known =
@@ -1567,7 +1575,7 @@ export function createApp(deps: AppDeps): App {
       if (state.role) return; // a join link, or a game begun meanwhile
       const { launch } = deps.env;
       if (launch === 'solo') {
-        if (fresh) clearSlot('invite'); // playing alone instead
+        if (invite && fresh) clearSlot('invite', invite.session.id); // playing alone instead
         if (saved.solo) restore(saved.solo);
         else actions.startSolo();
       } else if (invite && fresh) {

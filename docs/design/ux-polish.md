@@ -51,9 +51,10 @@ never re-rendered (an incoming state must not close an open picker).
     offered: Solo simply deals a new one.
   - **Nothing is lost by accident**: Solo or Host over an unfinished game of that kind, and the x on its strip, ask once in place
     ("New game?", "Remove?"), with a line running down 3 s; the second tap counts after 350 ms; any other tap disarms. The same
-    idea as Pass. Nothing is asked when no move was played or the game is over. Tiles laid down but not played yet, and the order of
-    the rack, come back with the game. With the game open in two tabs or windows, the one that is further is kept, whichever closes
-    last. A save that fails is said once ("Game not saved").
+    idea as Pass. Nothing is asked when no move was played or the game is over. Tiles laid down but not played yet, and the order
+    of the rack, come back with the game. With the game open in two tabs or windows, the one that is further is kept, whichever
+    closes last; a window that is behind catches up when it is looked at or played in ("Played on elsewhere"). A save that fails
+    is said once ("Game not saved").
   - The best solo score for the chosen tile set and minimum length stands under "Solo", with a star.
   - A tile set whose dictionary failed, or is missing while offline, wears a red ring; a tap on the chosen one downloads it.
 - **Join**: a Scan tile and a code field: one real `<input>` over six wells in which the characters land as tiles. `O` reads as 0,

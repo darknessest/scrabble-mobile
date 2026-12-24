@@ -69,16 +69,19 @@ the exports listed below.
   placements?, rackOrder?, page?, since?, method? }` (the optional fields came later; older builds ignore them), kept under three
   keys that never replace each other: `snapshot:solo`, `snapshot:friend` (a started two-player game, host or client) and
   `snapshot:invite` (a host game nobody has played on; it is deleted when that very game starts). `slotOf` names the slot of a
-  session (null for a client before the start: its room is in the URL). `saveSnapshot(snapshot, giveWay)`, `loadSnapshots`,
-  `clearSnapshot(slot)`. A turn just played is written without reading first (the page may be closing). Every other save
-  (`giveWay`: on hide, on leaving, tiles laid down, a turn that ran out or was played at the buzzer) reads the slot in the same
-  transaction and leaves a newer one alone: the same session with more moves, one played on later (`since`) by another `page`, for
-  a guest's copy the host's whole game, and for a solo hand nobody has played on any unfinished solo game. A read comes too late
-  in a page that is closing, so `localStorage` names the page that wrote each slot last (`scrabble.writer.*`): that page writes at
-  once. The note is made before the write, so a page closing meanwhile does read. A solo tab that is looked at again takes over
-  the last turn played in another one (`followSolo`), so nobody plays on from an old board. Loading moves the single `snapshot` of
-  earlier versions, and the previous app's `last-session` record, to their slot in the same transaction; a save there that is
-  further in the same game, or another game played on later, wins. `clearSnapshot` can name the session it means.
+  session (null for a client before the start: its room is in the URL). `saveSnapshot(snapshot, leaving)`, `loadSnapshots`,
+  `clearSnapshot(slot, session?)`. A save never writes without looking: in one transaction it reads the slot and leaves a newer
+  save by another `page` alone (`outranks`). In the same game that is the one with more turns taken (a turn that ran out is none:
+  a window left open passes its turns by itself), or, when both have played this turn, the one saved first; for a guest's copy it
+  is the host's whole game. Of two games of a kind it is the one played on or taken up last (`since`), and an unfinished solo game
+  stays until a new hand has its first turn. So one game of each kind is kept: of two played at once in two tabs, the one with the
+  last turn.
+  The database can answer a closing page too late, so a page that is left (`leaving`) also puts its solo or friend snapshot into
+  `localStorage` (`scrabble.left.*`), which is written at once; the next load files it by the same rule. A solo tab that is looked
+  at again, or whose save gave way, takes over the last turn played in another one (`follow`), so nobody plays on from an old
+  board. Loading moves the single `snapshot` of earlier versions, and the previous app's `last-session` record, to their slot in
+  the same transaction; a save there that is further in the same game, or another game in which somebody took a turn later, wins.
+  `clearSnapshot` can name the session it means.
 - `platform/sw.ts` + `public/sw.js` (generated precache list via a Vite plugin): `registerServiceWorker(onUpdateReady)`, `applyUpdate()`.
   The whole build, including the worker chunk, is precached on first load. The shell is cache-first. A new version waits until the
   user applies it (there is no unregister-and-reload button); the tab that applies it reloads. The newest previous build's cache
@@ -97,18 +100,18 @@ the exports listed below.
   accepted). `bye` says that a player leaves on purpose; it goes out before the link closes (250 ms later) and is never sent on a
   reload. `session.wins` counts the series. Both are additions older builds ignore: `PROTOCOL_VERSION` is 2.
 - `peer.ts`: `PeerLink { status, send, onMessage, onStatus, seatOpen?, close }`.
-  - `createRelayLink({ relayUrl, room, role, token, iceServers })`: WebSocket signaling through the relay, trickle ICE, automatic ICE
-    restart and re-join after drops or reloads. Close code 4003 (role taken by another device) is final, not retried; its text
+  - `createRelayLink({ relayUrl, room, role, token, iceServers })`: WebSocket signaling through the relay, trickle ICE, automatic
+    ICE restart and re-join after drops or reloads. Close code 4003 (role taken by another device) is final, not retried; its text
     "Game is full" is what the pair screen keys on. A host link has `seatOpen(open)`: whether another device may take the client's
-    seat (the store opens it until the countdown starts). A client link tells the relay when its page is in the background. If a host offer
-    has not connected within 10 s, the host escalates: it asks the relay for TURN servers (`turn-request`; answered `turn` or
-    `turn-denied`) and restarts ICE onto them; if that fails too, it switches the link to relay frames (`{t:'game'}` over the relay
-    socket) and tells the client with a `fallback` signal. Frames stay for the life of the link, so messages never race across two
-    paths; a host reload tries direct again. In frames mode the link reports `connected` while both sockets are in the room. A
-    sleeping phone's socket stays in the room, so both sides also send a `beat` signal every 5 s, and in answer to one (a hidden tab's
-    timers may run once a minute): 12 s without one is `reconnecting` until the next (only once a first beat came: older builds send
-    none), and a socket whose ping stays unanswered that long is opened again. After 10 minutes without a game message the beats
-    stop until the next one, so that the room can hibernate.
+    seat (the store opens it until the countdown starts). A client link tells the relay when its page is in the background. If a
+    host offer has not connected within 10 s, the host escalates: it asks the relay for TURN servers (`turn-request`; answered
+    `turn` or `turn-denied`) and restarts ICE onto them; if that fails too, it switches the link to relay frames (`{t:'game'}`
+    over the relay socket) and tells the client with a `fallback` signal. Frames stay for the life of the link, so messages never
+    race across two paths; a host reload tries direct again. In frames mode the link reports `connected` while both sockets are in
+    the room. A sleeping phone's socket stays in the room, so both sides also send a `beat` signal every 5 s, and in answer to one
+    (a hidden tab's timers may run once a minute): 12 s after the last one the other side is `reconnecting` until the next (only
+    once a first beat came: older builds send none), and a socket whose ping stays unanswered that long is opened again. After 10
+    minutes without a game message the beats stop until the next one, so that the room can hibernate.
   - `createManualHost({ iceServers })` / `createManualClient(offerCode, { iceServers })`: the offline two-QR exchange, using compact
     codes.
 - `sdpCodec.ts`: compact offer and answer codes (ufrag, pwd, fingerprint, setup role, candidates), about 100–150 characters, rebuilt

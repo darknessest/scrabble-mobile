@@ -27,10 +27,10 @@ export interface AppDeps {
   };
   storage: {
     /**
-     * Files the snapshot under its own slot (see slotOf); the other slots stay as they are. `giveWay`: a newer save by another page
-     * stays. Resolves with what the slot holds then.
+     * Files the snapshot under its own slot (see slotOf), unless a newer save by another page is there; the other slots stay as they
+     * are. Resolves with what the slot holds then. `leaving`: the page may be closing, so it also has to be kept at once.
      */
-    save(snapshot: Snapshot, giveWay: boolean): Promise<Snapshot | null>;
+    save(snapshot: Snapshot, leaving: boolean): Promise<Snapshot | null>;
     load(): Promise<SavedSlots>;
     /** `session`: only while the slot holds that session. */
     clear(slot: SavedSlot, session?: string): Promise<void>;

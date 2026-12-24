@@ -351,9 +351,10 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
   /** Host: the client confirmed frames since it last (re)joined. */
   let framesAcked = false;
   let beatTimer: ReturnType<typeof setInterval> | undefined;
-  /** When the other side was last heard while it sends beats; null: it has sent none (an older build). */
-  let beatAt: number | null = null;
+  /** The other side sends beats too, so its silence says something (an older build sends none). */
+  let beats = false;
   let beatSentAt = 0;
+  let quietTimer: ReturnType<typeof setTimeout> | undefined;
   /** When the last game message went through the relay, in either direction. */
   let playedAt = 0;
   /** It has not been heard for QUIET_MS, although the relay says that it is there. */
@@ -463,8 +464,20 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     clearInterval(beatTimer);
     if (on) beatTimer = setInterval(beat, BEAT_MS);
     playedAt = Date.now();
-    beatAt = pingAt = null;
+    pingAt = null;
+    heard(false);
+  }
+
+  /** The other side was heard just now, or (false) nothing has to come from it yet. QUIET_MS after the last time it counts as away. */
+  function heard(now: boolean) {
+    beats = now;
     quiet = false;
+    clearTimeout(quietTimer);
+    if (!now) return;
+    quietTimer = setTimeout(() => {
+      quiet = true;
+      refresh();
+    }, QUIET_MS);
   }
 
   function beat() {
@@ -474,14 +487,8 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     pingAt ??= now;
     socket!.send('ping');
     if (!peerPresent) return;
-    if (!quiet && now - playedAt > IDLE_MS) {
-      if (beatAt !== null) beatAt = now; // the other side falls silent just the same; once the game goes on, silence counts again
-      return;
-    }
-    sendBeat();
-    if (beatAt === null || quiet || now - beatAt <= QUIET_MS) return;
-    quiet = true;
-    refresh();
+    if (quiet || now - playedAt <= IDLE_MS) sendBeat();
+    else if (beats) heard(true); // the other side falls silent just the same; once the game goes on, silence counts again
   }
 
   function sendBeat() {
@@ -505,12 +512,10 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
       return;
     }
     const beating = msg?.t === 'signal' && (msg.data as Signal | null)?.kind === 'beat';
-    if (frames && (beating || (beatAt !== null && (msg?.t === 'game' || msg?.t === 'signal')))) {
-      beatAt = Date.now();
-      if (quiet) {
-        quiet = false;
-        refresh();
-      }
+    if (frames && (beating || (beats && (msg?.t === 'game' || msg?.t === 'signal')))) {
+      const back = quiet;
+      heard(true);
+      if (back) refresh();
     }
     if (beating) {
       // A hidden tab's timers may run only once a minute, but messages still arrive: it answers those.
@@ -522,8 +527,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
       core.receive(msg.data);
     } else if (msg?.t === 'peer') {
       peerPresent = msg.present === true;
-      beatAt = null;
-      quiet = false;
+      heard(false);
       if (!peerPresent) framesAcked = false; // a returning client confirms frames again
       log(`opponent ${peerPresent ? 'present' : 'absent'}`);
       if (peerPresent && role === 'client') sendHello();
@@ -805,6 +809,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     closed = true;
     clearInterval(pingTimer);
     clearInterval(beatTimer);
+    clearTimeout(quietTimer);
     clearTimeout(retryTimer);
     endAttempt();
     window.removeEventListener('online', reconnectNow);

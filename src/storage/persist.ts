@@ -1,4 +1,4 @@
-import type { GameState, GameView, PlayerId } from '../core/types';
+import type { GameState, GameView, HistoryEntry, PlayerId } from '../core/types';
 import type { SessionInfo } from '../net/protocol';
 import type { LocalPlacement, Role } from '../app/types';
 import { idbAtomic, LEGACY_SESSION_KEY, request } from './db';
@@ -22,7 +22,7 @@ export interface Snapshot {
   /** My tiles laid down but not played yet, and the order of my rack. Missing in saves of earlier versions. */
   placements?: LocalPlacement[];
   rackOrder?: string[];
-  /** The page that wrote it, and when it last took up the session or played a turn: one game can be open in several tabs or windows. */
+  /** The page that wrote it, and when it last took up the session or saw a turn played: one game can be open in several tabs. */
   page?: string;
   since?: number;
 }
@@ -45,85 +45,76 @@ export function slotOf({ role, session }: Pick<Snapshot, 'role' | 'session'>): S
   return role === 'host' ? 'invite' : null;
 }
 
-const movesOf = ({ game, view }: Snapshot) => (game ?? view)?.moveNumber ?? 0;
-const playedAt = ({ game, view }: Snapshot) => (game ?? view)?.history.at(-1)?.at ?? 0;
+const history = ({ game, view }: Snapshot) => (game ?? view)?.history ?? [];
+/** The turns somebody took. One that ran out is none: a window left open passes its turns by itself. */
+const turnsOf = (snap: Snapshot) => history(snap).filter(byHand);
+export const byHand = (e: HistoryEntry | undefined): boolean => !!e && !(e.type === 'pass' && e.timeout);
+/** How much further `a` is than `b`, two saves of the same game. */
+const ahead = (a: Snapshot, b: Snapshot) => turnsOf(a).length - turnsOf(b).length || history(a).length - history(b).length;
+/** When the last turn ended: two saves equally far with different ones have gone separate ways. */
+export const lastAt = (snap: Snapshot) => history(snap).at(-1)?.at;
 
 /**
- * Whether `stored` stays when this page would save `snap` in its place: another page is further in the same game, or has played on
- * a game of this kind after this page did (a tab left open on an older move must not undo the newer ones as it closes); or it is
- * the whole game, kept by the host, and `snap` only its guest's copy in the same browser; or it is an unfinished solo game and
- * `snap` a new hand nobody has played on yet.
+ * Whether `stored`, written by another page, stays when this page would save `snap` in its place. In the same game the one that is
+ * further stays, or the one that was saved first when both have played this turn. Of two games of a kind the one played on or taken
+ * up last stays, and a new solo hand never replaces an unfinished game before its first turn.
  */
 export function outranks(stored: Snapshot, snap: Snapshot): boolean {
-  const same = stored.session.id === snap.session.id;
-  if (same && stored.game && !snap.game) return true;
   if (stored.page === snap.page) return false;
-  const further = movesOf(stored) - movesOf(snap);
-  if (same && further) return further > 0;
-  if (!same && snap.role === 'solo' && !movesOf(snap) && movesOf(stored) && !stored.game?.ended) return true;
+  if (stored.session.id === snap.session.id) {
+    // The host's whole game, and its guest's copy in the same browser.
+    if (!stored.game !== !snap.game) return !!stored.game;
+    const further = ahead(stored, snap);
+    if (further) return further > 0;
+    if (lastAt(stored) !== lastAt(snap)) return true;
+  } else if (snap.role === 'solo' && !turnsOf(snap).length && turnsOf(stored).length && !stored.game?.ended) {
+    return true;
+  }
   return (stored.since ?? 0) > (snap.since ?? 0);
 }
 
 /**
- * localStorage: the page that wrote a slot last, or is about to. It can be read at once, so the save of a page that is closing knows
- * without a read of the database, which would come too late, that nobody else has written there.
+ * localStorage: the game of a page as it was left. The database may answer a closing page too late, this is written at once. The next
+ * load files it like any other save. An invite needs none: nothing is played on it.
  */
-const writerKey = (slot: SavedSlot) => `scrabble.writer.${slot}`;
-function writer(slot: SavedSlot): string | null {
+const leftKey = (slot: SavedSlot) => `scrabble.left.${slot}`;
+function leftIn(slot: SavedSlot): Snapshot | null {
   try {
-    return localStorage.getItem(writerKey(slot));
+    return usable(JSON.parse(localStorage.getItem(leftKey(slot)) ?? 'null'));
   } catch {
     return null;
   }
 }
-function noteWriter(slot: SavedSlot, page = ''): void {
+function setLeft(slot: SavedSlot, snapshot: Snapshot | null): void {
   try {
-    localStorage.setItem(writerKey(slot), page);
+    if (snapshot) localStorage.setItem(leftKey(slot), JSON.stringify(snapshot));
+    else localStorage.removeItem(leftKey(slot));
   } catch {
-    // no storage: every such save reads first
+    // no storage: what the database holds has to do
   }
 }
 
-/** The slots this page's latest save was written to. A save still under way may give way in the end, so it does not count. */
-const written = new Set<SavedSlot>();
-
 /**
- * Files the snapshot under its slot and resolves with what the slot holds then. `giveWay`: a newer save there stays (see outranks).
- * Without it the snapshot is written in any case. It is written without reading first then, and where this page was the last to
- * write, so that it still lands when the page is closing.
+ * Files the snapshot under its slot, unless a newer save by another page is there (see outranks): it never writes without looking.
+ * Resolves with what the slot holds then. `leaving`: the page may be closing.
  */
-export async function saveSnapshot(snapshot: Snapshot, giveWay = false): Promise<Snapshot | null> {
+export async function saveSnapshot(snapshot: Snapshot, leaving = false): Promise<Snapshot | null> {
   const slot = slotOf(snapshot);
   if (!slot) return null;
-  const mine = slot !== 'invite' && written.has(slot) && writer(slot) === snapshot.page;
-  if (!mine) written.delete(slot);
-  noteWriter(slot, snapshot.page); // before the write: a page that closes in the meantime then looks at what is there
-  const saving = idbAtomic('kv', async (kv) => {
-    if (giveWay && !mine) {
-      const [stored, friend] = await Promise.all([slotKey(slot), slotKey('friend')].map((key) => request<unknown>(kv.get(key)).then(usable)));
-      if (stored && outranks(stored, snapshot)) {
-        if (writer(slot) === snapshot.page) noteWriter(slot, stored.page);
-        return stored;
-      }
-      // The game of this invite has started in another tab.
-      if (slot === 'invite' && friend?.session.id === snapshot.session.id) return null;
-    }
+  if (leaving && slot !== 'invite') {
+    const left = leftIn(slot);
+    if (!left || !outranks(left, snapshot)) setLeft(slot, snapshot);
+  }
+  const kept = await idbAtomic('kv', async (kv) => {
+    const [stored, friend] = await Promise.all([slotKey(slot), slotKey('friend')].map((key) => request<unknown>(kv.get(key)).then(usable)));
+    if (stored && outranks(stored, snapshot)) return stored;
+    // The game of this invite has started in another tab.
+    if (slot === 'invite' && friend?.session.id === snapshot.session.id) return null;
     kv.put(snapshot, slotKey(slot));
-    written.add(slot);
-    kv.transaction.commit?.(); // now, without a trip back to this page: it may be closing
     return snapshot;
   });
-  // It did not land after all: the slot may hold another page's save.
-  saving.then(
-    () => {
-      if (slot === 'friend' && snapshot.game) dropInviteOf(snapshot).catch(() => undefined); // loading ignores it too
-    },
-    () => {
-      written.delete(slot);
-      noteWriter(slot);
-    },
-  );
-  return saving;
+  if (slot === 'friend' && snapshot.game && kept === snapshot) dropInviteOf(snapshot).catch(() => undefined); // loading ignores it too
+  return kept;
 }
 
 /** The invite of a game that has started is used up; one for another room, in another tab, stays. */
@@ -139,6 +130,7 @@ export const inviteOf = (invite: Snapshot, started: Snapshot | null): boolean =>
 
 export async function loadSnapshots(): Promise<SavedSlots> {
   let slots: SavedSlots | null = null;
+  const left = (['solo', 'friend'] as const).map((slot) => ({ slot, snap: leftIn(slot) }));
   try {
     await idbAtomic('kv', async (kv) => {
       const [solo, friend, invite, old, legacy] = await Promise.all(
@@ -146,25 +138,28 @@ export async function loadSnapshots(): Promise<SavedSlots> {
       );
       const found: SavedSlots = { solo: usable(solo), friend: usable(friend), invite: usable(invite) };
       slots = found;
+      const file = (slot: SavedSlot, snap: Snapshot) => {
+        found[slot] = snap;
+        kv.put(snap, slotKey(slot));
+      };
+      for (const { slot, snap } of left) {
+        const held = found[slot];
+        if (snap && (!held || (held.page === snap.page ? snap.savedAt > held.savedAt : !outranks(held, snap)))) file(slot, snap);
+      }
       // A save from before the slots, and the previous app's record, move to their slot in this one transaction: the copy is
       // written before the original goes, and an interruption leaves both as they were. A tab still on the last version writes the
       // old key again whenever it is left. So the slot keeps a game that is further in the same session, and of two games the one
       // somebody has played on last.
       const move = (snap: Snapshot | null, from: string) => {
         const slot = snap && slotOf(snap);
-        const held = slot && found[slot];
-        const same = held?.session.id === snap?.session.id;
-        const further = !held || !snap ? 0 : same ? Number(!!snap.game) - Number(!!held.game) || movesOf(snap) - movesOf(held) : playedAt(snap) - playedAt(held);
-        if (slot && (!held || (further || snap.savedAt - held.savedAt) > 0)) {
-          found[slot] = snap;
-          kv.put(snap, slotKey(slot));
-        }
+        if (slot && (!found[slot] || newer(snap, found[slot]) > 0)) file(slot, snap);
         kv.delete(from);
       };
       const oldSnap = usable(old);
       if (oldSnap) move(oldSnap, OLD_KEY);
       if (legacy !== undefined) move(migrateLegacySession(legacy), LEGACY_SESSION_KEY);
     });
+    for (const { slot, snap } of left) if (snap && leftIn(slot)?.savedAt === snap.savedAt) setLeft(slot, null);
   } catch (e) {
     if (!slots) throw e;
     // The move itself failed (a full disk): the originals are untouched, so the games can still be resumed from here.
@@ -173,10 +168,18 @@ export async function loadSnapshots(): Promise<SavedSlots> {
   return slots!;
 }
 
+/** Of two saves, one of which does not say which page wrote it: above zero when `a` is the newer one. */
+function newer(a: Snapshot, b: Snapshot): number {
+  const turnAt = (snap: Snapshot) => turnsOf(snap).at(-1)?.at ?? 0;
+  const played = a.session.id === b.session.id ? Number(!!a.game) - Number(!!b.game) || ahead(a, b) : turnAt(a) - turnAt(b);
+  return played || a.savedAt - b.savedAt;
+}
+
 const usable = (record: unknown): Snapshot | null => ((record as Snapshot | undefined)?.schema === 4 ? (record as Snapshot) : null);
 
 /** Empties a slot; with `session`, only while it holds that one: another tab may have saved its own there. */
 export async function clearSnapshot(slot: SavedSlot, session?: string): Promise<void> {
+  if (session === undefined || leftIn(slot)?.session.id === session) setLeft(slot, null);
   await idbAtomic('kv', async (kv) => {
     const stored = session === undefined ? null : usable(await request<unknown>(kv.get(slotKey(slot))));
     if (!stored || stored.session.id === session) kv.delete(slotKey(slot));
