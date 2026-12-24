@@ -476,6 +476,9 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     if (!el.classList.contains('out')) el.inert = on;
   };
 
+  /** Something lies over the screen on show. */
+  let covered = false;
+
   function render(now: AppState): void {
     // The camera belongs to the screen that opened it, and that is about to go. (Closing it renders again.)
     if (scanner.isOpen() && screenOf(now) !== shown) return scanner.close();
@@ -508,7 +511,7 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     const results = s.ui.sheet === 'over' && !!s.view?.ended;
     const stageUp = gated || results;
     game.el.classList.toggle('behind', results);
-    const covered = sheetUp || stageUp || scanner.isOpen();
+    covered = sheetUp || stageUp || scanner.isOpen();
     const held = layers.some((l) => l.contains(document.activeElement));
     showScreen(current);
     const top = screens[current].el;
@@ -521,7 +524,9 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     announcer.update(s, ev);
     for (const view of [ready, over, menu, blank, unseen]) view.update(s);
 
-    if (covered) cover(top, true);
+    // Making a screen inert restyles all of it, every square of the board: what opens over one already there is drawn first.
+    if (covered && !turned && !top.inert) requestAnimationFrame(() => covered && cover(top, true));
+    else if (covered) cover(top, true);
     if (sheetUp) for (const stage of [ready.el, over.el]) cover(stage, true);
     // What held the focus has closed, and what opened it is gone: the board has it.
     // A key that changed the screen, or took away its own button there, goes on with the first step of what is there now. After a

@@ -216,14 +216,15 @@ svg { display: block; }
 }
 .tile.bl b { color: var(--blank-ink); }
 .tile.last { background: linear-gradient(var(--last), var(--last-2)); box-shadow: inset 0 0 0 max(1.5px, 0.3cqw) var(--last-ring), 0 0.15cqw 0.35cqw rgba(60, 35, 10, 0.35); }
-/* My word in progress. Gold means "being placed", green "checked and fine", red "does not count" (data-word: see WordLook). */
+/* My word in progress. Gold means "being placed", green "checked and fine", red "does not count" (data-word: see WordLook).
+   .pend comes first there: when data-word changes, Chromium restyles all that has the first class named, and every square has a .tile. */
 .tile.pend {
   --ring: var(--gold);
   z-index: 2; transform: translateY(-0.25cqw); touch-action: none; cursor: grab;
   box-shadow: 0 0 0 max(2px, 0.38cqw) var(--ring), inset 0 calc(-1 * max(1.5px, 0.35cqw)) 0 var(--tile-edge), 0 0.5cqw 0.9cqw rgba(0, 0, 0, 0.35);
 }
-[data-word='ok'] .tile.pend { --ring: var(--ok); }
-[data-word='refused'] .tile.pend { --ring: var(--bad); }
+[data-word='ok'] .pend.tile { --ring: var(--ok); }
+[data-word='refused'] .pend.tile { --ring: var(--bad); }
 /* A word the dictionary does not know: every tile of it, committed ones too, keeps its own face inside the red ring. */
 .c.bad .tile { z-index: 2; outline: max(2px, 0.38cqw) solid var(--bad); }
 .tile.ghost {
@@ -443,7 +444,7 @@ svg { display: block; }
   .play:not(:disabled):not([aria-disabled='true']):not(.off):hover { filter: brightness(1.06); }
   .rt:not(.well):not([data-drop]):hover { transform: translateY(-3px); }
   .rt.sel:hover, .rt.x:hover { transform: translateY(-8px); }
-  .armed .c:not(.full):hover { box-shadow: inset 0 0 0 max(2px, 0.4cqw) var(--gold); }
+  .armed .c:not(.full):hover { cursor: pointer; box-shadow: inset 0 0 0 max(2px, 0.4cqw) var(--gold); }
   .more > .pop button:hover { background: rgba(243, 236, 218, 0.1); }
 }
 
