@@ -26,6 +26,8 @@ const TICK_FAST_MS = 100;
 const TICK_MAX_MS = 5000;
 /** A ticker this late means that the page was asleep (a hidden tab's timers may be a second late). */
 const SLEPT_MS = 1200;
+/** Later than this it certainly was: a browser that slows down a hidden tab lets its timers run once a minute. */
+const SLOW_MS = 65_000;
 /** A finished word on my board is played by itself with this long left on my clock, so a guest's still reaches the host in time. */
 const BUZZER_MS = 400;
 /** Host: how long after the deadline the guest may still be heard, for a word played at 0:00 over a slow link. */
@@ -183,6 +185,8 @@ export function createApp(deps: AppDeps): App {
   const moveToasts = new Set<number>(); // move errors still in the queue; the player's next step makes them stale
   let leftToast = 0; // '<name> left', stale once a friend is connected again
   let buzzed: LocalPlacement[] | null = null; // the placements last played at the buzzer: tried once, whatever comes of it
+  let buzzing = false; // that is happening now
+  let laidAt = 0; // when I last laid, moved or took back a tile
   let persistTimer: number | null = null;
   let draftTimer: number | null = null;
   let tickTimer: number | null = null;
@@ -196,7 +200,10 @@ export function createApp(deps: AppDeps): App {
     state = { ...state, ...patch };
     emit();
   }
-  const setLocal = (patch: Partial<AppState['local']>) => set({ local: { ...state.local, ...patch } });
+  const setLocal = (patch: Partial<AppState['local']>) => {
+    if (patch.placements) laidAt = clock.now();
+    set({ local: { ...state.local, ...patch } });
+  };
   const setUi = (patch: Partial<AppState['ui']>) => set({ ui: { ...state.ui, ...patch } });
   const setPair = (patch: Partial<PairState>) => set({ pair: { ...state.pair, ...patch } });
   const setClock = (patch: Partial<AppState['clock']>) => set({ clock: { ...state.clock, ...patch } });
@@ -303,7 +310,7 @@ export function createApp(deps: AppDeps): App {
    */
   function skipSleep(): boolean {
     const { turnEndsAt } = state.clock;
-    if (state.role !== 'host' || turnEndsAt === null || woke || clock.now() - tickAt < SLEPT_MS) return false;
+    if (state.role !== 'host' || turnEndsAt === null || clock.now() - tickAt < (woke ? SLOW_MS : SLEPT_MS)) return false;
     woke = true;
     runTurnClock(Math.max(0, turnEndsAt - tickAt));
     return true;
@@ -373,13 +380,18 @@ export function createApp(deps: AppDeps): App {
 
   /**
    * My clock is about to reach zero: a finished word on the board that the dictionary knows is played, exactly as Play would. Any
-   * other word loses the turn. A clock only runs while the other player is there, so the word can go out.
+   * other word loses the turn, also one finished after zero. A clock only runs while the other player is there, so the word can go
+   * out.
    */
   function playAtBuzzer() {
     const { placements, evaluation, unchecked, exchange, awaitingHost } = state.local;
-    if (myTurnLeft() > BUZZER_MS || !evaluation?.ok || unchecked || exchange.active || awaitingHost || placements === buzzed) return;
+    const left = myTurnLeft();
+    if (left > BUZZER_MS || laidAt > clock.now() + left) return;
+    if (!evaluation?.ok || unchecked || exchange.active || awaitingHost || placements === buzzed) return;
     buzzed = placements;
+    buzzing = true;
     actions.play();
+    buzzing = false;
   }
 
   // ---- persistence ----
@@ -413,7 +425,8 @@ export function createApp(deps: AppDeps): App {
 
   /**
    * `turned`: a turn has just been played here, which counts whatever another tab did. Any other save gives way to a newer one
-   * (one of a turn that ran out too: a window left open plays on by itself); `kept` then gets the one that stayed.
+   * (one of a turn that ran out or was played at the buzzer too: a window left open plays on by itself); `kept` then gets the one
+   * that stayed.
    */
   function persistNow({ turned = false, kept }: { turned?: boolean; kept?: (stored: Snapshot) => void } = {}): Snapshot | null {
     if (persistTimer !== null) clock.clearTimeout(persistTimer);
@@ -581,7 +594,7 @@ export function createApp(deps: AppDeps): App {
     }
     // A finished turn is saved at once: a save started while the page goes away may not land (WebKit).
     const last = game.history.at(-1);
-    const played = turned && !!last && !(last.type === 'pass' && last.timeout);
+    const played = turned && !buzzing && !!last && !(last.type === 'pass' && last.timeout);
     if (played) since = clock.now();
     if (turned) persistNow({ turned: played });
     else persistSoon();
@@ -1033,7 +1046,7 @@ export function createApp(deps: AppDeps): App {
     set({ saved: { ...state.saved, [kind]: entry } });
   }
 
-  const clearSlot = (slot: SavedSlot) => deps.storage.clear(slot).catch((e) => log(`clear failed: ${describe(e)}`));
+  const clearSlot = (slot: SavedSlot, session?: string) => deps.storage.clear(slot, session).catch((e) => log(`clear failed: ${describe(e)}`));
 
   /**
    * Drops the session (link, timers, game), saved in its own slot on the way out. An invite nobody played on is dropped. `next`: the
@@ -1044,7 +1057,7 @@ export function createApp(deps: AppDeps): App {
     const slot = last && slotOf(last);
     if (slot === 'invite') {
       // Open in another tab by now: the invite lives on there.
-      if (!takenOver()) clearSlot(slot);
+      if (!takenOver()) clearSlot(slot, last?.session.id);
     } else if (slot) {
       // Another tab is further: that is the game to go back to.
       const snap = persistNow({ kept: (stored) => state.role === null && showSaved(slot, stored) });
@@ -1264,8 +1277,8 @@ export function createApp(deps: AppDeps): App {
     },
 
     discardSaved(kind) {
+      clearSlot(kind, saved[kind]?.session.id);
       showSaved(kind, null);
-      clearSlot(kind);
     },
 
     leave() {
@@ -1514,10 +1527,11 @@ export function createApp(deps: AppDeps): App {
       recheckClock();
       followSolo();
     }
-    // Home offers what the saves hold by now: another tab may have played on. (Not when mine did not land: it is the newer one.)
-    if (state.role === null && loaded && !unsaved) {
+    // Home offers what the saves hold by now, and the lobby asks about it: another tab may have played on. (Not when mine did not
+    // land: it is the newer one.)
+    if (!state.session?.started && loaded && !unsaved) {
       deps.storage.load().then(({ solo, friend }) => {
-        if (state.role !== null) return;
+        if (state.session?.started) return;
         showSaved('solo', solo);
         showSaved('friend', friend);
       }, () => undefined);

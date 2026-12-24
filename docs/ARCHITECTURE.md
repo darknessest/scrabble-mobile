@@ -66,18 +66,19 @@ the exports listed below.
   carrying the dictionaries aborts the upgrade, it retries without them. `dict/dictionary.ts` converts a parked dictionary on
   first read.
 - `storage/persist.ts`: `Snapshot { schema: 4, savedAt, role, me, session, game | null, view | null, room | null, turnMsLeft,
-  placements?, rackOrder?, page?, since?, method? }` (the optional fields came later; older builds ignore them), kept under three keys that
-  never replace each other: `snapshot:solo`, `snapshot:friend` (a started two-player game, host or client) and `snapshot:invite` (a
-  host game nobody has played on; it is deleted when that very game starts). `slotOf` names the slot of a session (null for a client
-  before the start: its room is in the URL). `saveSnapshot(snapshot, giveWay)`, `loadSnapshots`, `clearSnapshot(slot)`. A turn just
-  played is written without reading first (the page may be closing). Every other save (`giveWay`: on hide, on leaving, tiles laid
-  down, a turn that ran out) reads the slot in the same transaction and leaves a newer one alone: the same session with more moves,
-  one played on later (`since`) by another `page`, for a guest's copy the host's whole game, and for a
-  solo hand nobody has played on any unfinished solo game. A read comes too late in a page that is closing, so `localStorage`
-  names the page that wrote each slot last (`scrabble.writer.*`): that page writes at once. A solo tab that is looked at again
-  takes over the last turn played in another one (`followSolo`), so nobody plays on from an old board. Loading moves the single
-  `snapshot` of earlier versions, and the previous app's `last-session` record, to their slot in the same transaction; a save there
-  that is further in the same game, or newer, wins.
+  placements?, rackOrder?, page?, since?, method? }` (the optional fields came later; older builds ignore them), kept under three
+  keys that never replace each other: `snapshot:solo`, `snapshot:friend` (a started two-player game, host or client) and
+  `snapshot:invite` (a host game nobody has played on; it is deleted when that very game starts). `slotOf` names the slot of a
+  session (null for a client before the start: its room is in the URL). `saveSnapshot(snapshot, giveWay)`, `loadSnapshots`,
+  `clearSnapshot(slot)`. A turn just played is written without reading first (the page may be closing). Every other save
+  (`giveWay`: on hide, on leaving, tiles laid down, a turn that ran out or was played at the buzzer) reads the slot in the same
+  transaction and leaves a newer one alone: the same session with more moves, one played on later (`since`) by another `page`, for
+  a guest's copy the host's whole game, and for a solo hand nobody has played on any unfinished solo game. A read comes too late
+  in a page that is closing, so `localStorage` names the page that wrote each slot last (`scrabble.writer.*`): that page writes at
+  once. The note is made before the write, so a page closing meanwhile does read. A solo tab that is looked at again takes over
+  the last turn played in another one (`followSolo`), so nobody plays on from an old board. Loading moves the single `snapshot` of
+  earlier versions, and the previous app's `last-session` record, to their slot in the same transaction; a save there that is
+  further in the same game, or another game played on later, wins. `clearSnapshot` can name the session it means.
 - `platform/sw.ts` + `public/sw.js` (generated precache list via a Vite plugin): `registerServiceWorker(onUpdateReady)`, `applyUpdate()`.
   The whole build, including the worker chunk, is precached on first load. The shell is cache-first. A new version waits until the
   user applies it (there is no unregister-and-reload button); the tab that applies it reloads. The newest previous build's cache
@@ -165,15 +166,15 @@ the exports listed below.
 - The turn clock runs or is held in one place (`clockHeld` in the store). `clock.heldMs` is the time left while it is held: two
   players, while the other one is away; solo, until the dictionary is in memory, while the page is hidden, and after a turn nobody
   touched ran out. A host whose own page slept through a part of a turn, the guest's or its own (the ticker comes over 1.2 s
-  late), does not count that time (`skipSleep`): the guest's table waited too. When the next tick is as late, it is a hidden tab
-  with slow timers and the clock runs on. The host draws the starter at Go; a rematch starts with the other player. A `bye` sets
-  `state.gone`, clears the Ready marks before the start and takes the host back to the invite; its toast is dropped at the next
-  `connected`.
+  late), does not count that time (`skipSleep`): the guest's table waited too. When the next tick is late too, by a minute at
+  most, it is a hidden tab with slow timers and the clock runs on. The host draws the starter at Go; a rematch starts with the
+  other player. A `bye` sets `state.gone`, clears the Ready marks before the start and takes the host back to the invite; its
+  toast is dropped at the next `connected`.
 - The buzzer (`playAtBuzzer`, from the store's ticker, which sleeps until the last second of a turn, 5 s at a time at most, and
   then runs every 100 ms): with 400 ms left, placements that are `evaluation.ok` and not `unchecked` go through `actions.play()`,
   on the device whose turn it is. Solo and host act at once; a client sends its ordinary intent. The same placements are tried
-  once, so a word the host refuses is not sent again. The host ends a turn of the guest's 1 s past the deadline (`LATE_MS`), since
-  the guest's clock runs behind by the latency. Nothing is new on the wire.
+  once, so a word the host refuses is not sent again; one finished after 0:00 is not played. The host ends a turn of the guest's 1
+  s past the deadline (`LATE_MS`), since the guest's clock runs behind by the latency. Nothing is new on the wire.
 - `actions.setSessionSettings(patch)`: only the authority changes the rules, and only before the countdown (the host in the lobby)
   or after the game ends (host or solo). Before the start a new tile set deals a new bag and every change clears both Ready flags;
   after the end the next game is built from the new rules and the other player agrees again through Rematch. The host's own Ready

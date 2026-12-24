@@ -32,7 +32,8 @@ export interface AppDeps {
      */
     save(snapshot: Snapshot, giveWay: boolean): Promise<Snapshot | null>;
     load(): Promise<SavedSlots>;
-    clear(slot: SavedSlot): Promise<void>;
+    /** `session`: only while the slot holds that session. */
+    clear(slot: SavedSlot, session?: string): Promise<void>;
   };
   /** `log` receives the link's diagnostic lines. */
   net: {

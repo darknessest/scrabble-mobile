@@ -182,6 +182,7 @@ export function createCodeField(o: { accepts: AppActions['accepts']; join(input:
     if (!step || e.metaKey || e.ctrlKey || e.altKey) return;
     e.preventDefault();
     at = Math.min(Math.max(at + step, 0), LEN);
+    if (at < LEN) hold();
     paint();
   });
   // A tap marks the tile under it for replacement; anywhere else it goes on with the first empty well.

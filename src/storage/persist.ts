@@ -1,7 +1,7 @@
 import type { GameState, GameView, PlayerId } from '../core/types';
 import type { SessionInfo } from '../net/protocol';
 import type { LocalPlacement, Role } from '../app/types';
-import { idbAtomic, idbDelete, LEGACY_SESSION_KEY, request } from './db';
+import { idbAtomic, LEGACY_SESSION_KEY, request } from './db';
 import { migrateLegacySession } from './legacy';
 
 export interface Snapshot {
@@ -46,6 +46,7 @@ export function slotOf({ role, session }: Pick<Snapshot, 'role' | 'session'>): S
 }
 
 const movesOf = ({ game, view }: Snapshot) => (game ?? view)?.moveNumber ?? 0;
+const playedAt = ({ game, view }: Snapshot) => (game ?? view)?.history.at(-1)?.at ?? 0;
 
 /**
  * Whether `stored` stays when this page would save `snap` in its place: another page is further in the same game, or has played on
@@ -64,8 +65,8 @@ export function outranks(stored: Snapshot, snap: Snapshot): boolean {
 }
 
 /**
- * localStorage: the page that wrote a slot last. It can be read at once, so the save of a page that is closing knows without a read
- * of the database, which would come too late, that nobody else has written there.
+ * localStorage: the page that wrote a slot last, or is about to. It can be read at once, so the save of a page that is closing knows
+ * without a read of the database, which would come too late, that nobody else has written there.
  */
 const writerKey = (slot: SavedSlot) => `scrabble.writer.${slot}`;
 function writer(slot: SavedSlot): string | null {
@@ -83,6 +84,9 @@ function noteWriter(slot: SavedSlot, page = ''): void {
   }
 }
 
+/** The slots this page's latest save was written to. A save still under way may give way in the end, so it does not count. */
+const written = new Set<SavedSlot>();
+
 /**
  * Files the snapshot under its slot and resolves with what the slot holds then. `giveWay`: a newer save there stays (see outranks).
  * Without it the snapshot is written in any case. It is written without reading first then, and where this page was the last to
@@ -91,16 +95,21 @@ function noteWriter(slot: SavedSlot, page = ''): void {
 export async function saveSnapshot(snapshot: Snapshot, giveWay = false): Promise<Snapshot | null> {
   const slot = slotOf(snapshot);
   if (!slot) return null;
-  const mine = slot !== 'invite' && !!snapshot.page && writer(slot) === snapshot.page;
+  const mine = slot !== 'invite' && written.has(slot) && writer(slot) === snapshot.page;
+  if (!mine) written.delete(slot);
+  noteWriter(slot, snapshot.page); // before the write: a page that closes in the meantime then looks at what is there
   const saving = idbAtomic('kv', async (kv) => {
     if (giveWay && !mine) {
       const [stored, friend] = await Promise.all([slotKey(slot), slotKey('friend')].map((key) => request<unknown>(kv.get(key)).then(usable)));
-      if (stored && outranks(stored, snapshot)) return stored;
+      if (stored && outranks(stored, snapshot)) {
+        if (writer(slot) === snapshot.page) noteWriter(slot, stored.page);
+        return stored;
+      }
       // The game of this invite has started in another tab.
       if (slot === 'invite' && friend?.session.id === snapshot.session.id) return null;
     }
     kv.put(snapshot, slotKey(slot));
-    noteWriter(slot, snapshot.page);
+    written.add(slot);
     kv.transaction.commit?.(); // now, without a trip back to this page: it may be closing
     return snapshot;
   });
@@ -109,7 +118,10 @@ export async function saveSnapshot(snapshot: Snapshot, giveWay = false): Promise
     () => {
       if (slot === 'friend' && snapshot.game) dropInviteOf(snapshot).catch(() => undefined); // loading ignores it too
     },
-    () => noteWriter(slot),
+    () => {
+      written.delete(slot);
+      noteWriter(slot);
+    },
   );
   return saving;
 }
@@ -135,13 +147,14 @@ export async function loadSnapshots(): Promise<SavedSlots> {
       const found: SavedSlots = { solo: usable(solo), friend: usable(friend), invite: usable(invite) };
       slots = found;
       // A save from before the slots, and the previous app's record, move to their slot in this one transaction: the copy is
-      // written before the original goes, and an interruption leaves both as they were. A newer save in the slot wins, and one
-      // further in the same game (a tab still on the last version can write the old key again).
+      // written before the original goes, and an interruption leaves both as they were. A tab still on the last version writes the
+      // old key again whenever it is left. So the slot keeps a game that is further in the same session, and of two games the one
+      // somebody has played on last.
       const move = (snap: Snapshot | null, from: string) => {
         const slot = snap && slotOf(snap);
         const held = slot && found[slot];
         const same = held?.session.id === snap?.session.id;
-        const further = held && snap && same ? Number(!!snap.game) - Number(!!held.game) || movesOf(snap) - movesOf(held) : 0;
+        const further = !held || !snap ? 0 : same ? Number(!!snap.game) - Number(!!held.game) || movesOf(snap) - movesOf(held) : playedAt(snap) - playedAt(held);
         if (slot && (!held || (further || snap.savedAt - held.savedAt) > 0)) {
           found[slot] = snap;
           kv.put(snap, slotKey(slot));
@@ -162,6 +175,10 @@ export async function loadSnapshots(): Promise<SavedSlots> {
 
 const usable = (record: unknown): Snapshot | null => ((record as Snapshot | undefined)?.schema === 4 ? (record as Snapshot) : null);
 
-export async function clearSnapshot(slot: SavedSlot): Promise<void> {
-  await idbDelete('kv', slotKey(slot));
+/** Empties a slot; with `session`, only while it holds that one: another tab may have saved its own there. */
+export async function clearSnapshot(slot: SavedSlot, session?: string): Promise<void> {
+  await idbAtomic('kv', async (kv) => {
+    const stored = session === undefined ? null : usable(await request<unknown>(kv.get(slotKey(slot))));
+    if (!stored || stored.session.id === session) kv.delete(slotKey(slot));
+  });
 }

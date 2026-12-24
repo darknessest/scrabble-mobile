@@ -64,8 +64,8 @@ export function createToasts(onDismiss: (id: number) => void): ToastsView {
 
   /** The area this queue was placed for; undefined while there is nothing to place. */
   let placed: GameArea | null | undefined;
-  /** How many tiles I had laid by then. */
-  let laid = 0;
+  /** The squares I had laid tiles on by then. */
+  let laid: string[] = [];
   function place(area: GameArea | null): void {
     placed = area;
     el.style.top = area ? `calc(var(--st) + ${FELT_TOP}px)` : '';
@@ -97,9 +97,9 @@ export function createToasts(onDismiss: (id: number) => void): ToastsView {
       const keep = new Set(shown.map((t) => t.id));
       // Measured once per queue: a toast does not move while it is being read, unless the screen under it changes or I lay a tile,
       // which it could cover.
-      const tiles = game ? game.board.querySelectorAll('.tile.pend').length : 0;
+      const tiles = s.local.placements.map((p) => `${p.x},${p.y}`);
       if (!shown.length) placed = undefined;
-      else if (placed !== game || tiles > laid) place(game);
+      else if (placed !== game || tiles.some((t) => !laid.includes(t))) place(game);
       laid = tiles;
       for (const [id, node] of nodes) {
         if (!keep.has(id)) {
