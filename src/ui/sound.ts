@@ -2,8 +2,13 @@
 //
 // iOS: navigator.audioSession.type = 'ambient' is set before the context exists (mixes with music, obeys the silent switch).
 // The context is created or resumed only inside real activation events (a touch pointerdown is not one), resumed whenever it is
-// not running (covers iOS 'interrupted'), suspended while the page is hidden. Hiding the page or turning Sound off also stops every
-// scheduled source and drops cues still waiting for a resume, so nothing queued plays on return. Nothing here throws.
+// not running, suspended while the page is hidden. Hiding the page or turning Sound off also stops every scheduled source and drops
+// cues still waiting for a resume, so nothing queued plays on return.
+//
+// After a visit to another app, a call or the lock screen, iOS may hand back a context whose resume never ends, or one that says it
+// runs and plays nothing. Neither can be told from a sound one for certain, so the first activation event after a return replaces the
+// context, and so does the next one after an interruption or when the context's clock is found standing still. The voices are kept.
+// Nothing here throws.
 
 import { build, jitter } from './voices';
 import type { Hit, Voice } from './voices';
@@ -14,9 +19,18 @@ type Ctx = AudioContext;
 let ctx: Ctx | null = null;
 let master: GainNode | null = null;
 let buffers: Map<Voice, AudioBuffer> | null = null;
+/** The sample rate the voices were built for. */
+let rate = 0;
 let enabled = false;
 let installed = false;
 let resuming: Promise<void> | null = null;
+/** The context may be dead: the next activation event replaces it. */
+let suspect = false;
+let checking = false;
+/** A context that has not started, or whose clock has not moved, after this long (ms) is dead. Bluetooth headphones may take a while. */
+const START_MS = 1500;
+/** What a replaced context may still play has this long (ms) to end. */
+const TAIL_MS = 1000;
 /** Sources started by schedule() and not yet ended, with their gain stage. */
 const live = new Map<AudioBufferSourceNode, GainNode>();
 /** Bumped by silence(): a cue waiting on a resume plays only if no hide or mute came in between. */
@@ -28,7 +42,7 @@ const dbToGain = (db: number) => Math.pow(10, db / 20);
 // ---- context ----
 
 function ensure(): Ctx | null {
-  if (ctx && ctx.state === 'closed') ctx = master = buffers = null;
+  if (ctx && (suspect || ctx.state === 'closed')) retire();
   if (ctx) return ctx;
   const AC: typeof AudioContext | undefined =
     typeof AudioContext === 'function' ? AudioContext : (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -44,21 +58,49 @@ function ensure(): Ctx | null {
     const g = c.createGain();
     g.gain.value = MASTER;
     g.connect(c.destination);
-    buffers = build(c);
+    // Another output device may run at another rate.
+    if (!buffers || rate !== c.sampleRate) buffers = build(c);
+    rate = c.sampleRate;
+    c.addEventListener('statechange', () => {
+      if (ctx === c && (c.state as string) === 'interrupted') suspect = true;
+    });
     ctx = c;
     master = g;
+    suspect = false;
   } catch {
     ctx = master = buffers = null;
   }
   return ctx;
 }
 
-/** Inside an activation event: create the context on first use, resume it whenever it is not running. */
+/** Lets go of the context; the next activation event makes a new one. */
+function retire(): void {
+  const old = ctx;
+  ctx = master = null;
+  suspect = false;
+  if (!old || old.state === 'closed') return;
+  window.setTimeout(() => void old.close().catch(() => undefined), TAIL_MS);
+}
+
+/** Looks a moment later whether the context really runs. */
+function check(c: Ctx): void {
+  if (checking) return;
+  checking = true;
+  const from = c.currentTime;
+  window.setTimeout(() => {
+    checking = false;
+    if (ctx === c && enabled && visible() && (c.state !== 'running' || c.currentTime === from)) suspect = true;
+  }, START_MS);
+}
+
+/** Inside an activation event: create the context on first use or in place of a dead one, resume it whenever it is not running. */
 function unlock(): void {
   if (!enabled || !visible()) return;
   try {
     const c = ensure();
-    if (!c || c.state === 'running') return;
+    if (!c) return;
+    check(c);
+    if (c.state === 'running') return;
     // Older WebKit also wants a buffer started inside the gesture.
     const src = c.createBufferSource();
     src.buffer = c.createBuffer(1, 1, c.sampleRate);
@@ -98,6 +140,8 @@ function onVisibility(): void {
   try {
     if (!visible()) silence();
     if (!ctx) return;
+    suspect = true;
+    // Often it does come back by itself, and then a friend's move is heard before the first tap.
     if (!visible()) void ctx.suspend().catch(() => undefined);
     else if (enabled && ctx.state !== 'running') void ctx.resume().catch(() => undefined);
   } catch {
@@ -115,14 +159,15 @@ function install(): void {
 
 // ---- public ----
 
-/** The Sound switch. Off suspends the context; on takes effect at the next tap (or at once through prime()). */
+/** The Sound switch. Off lets go of the context; on takes effect at the next tap (or at once through prime()). */
 export function setSound(on: boolean): void {
   install();
   if (on === enabled) return;
   enabled = on;
   try {
-    if (!on) silence();
-    if (!on && ctx && ctx.state === 'running') void ctx.suspend().catch(() => undefined);
+    if (on) return;
+    silence();
+    retire();
   } catch {
     // never throws
   }
