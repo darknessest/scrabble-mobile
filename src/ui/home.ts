@@ -1,7 +1,7 @@
 import { NAME_MAX } from '../app/types';
 import type { AppActions, AppState } from '../app/types';
 import type { Language } from '../core/types';
-import { dictKeyFor } from '../dict/dictionary';
+import { dictKeyFor } from '../dict/stored';
 import { createCodeField } from './codefield';
 import { attr, byKey, h, icon, setIcon, show, text } from './dom';
 import type { UiApp } from './index';

@@ -122,8 +122,9 @@ export function idbGet<T>(store: StoreName, key: string): Promise<T | undefined>
   return run<T | undefined>(store, 'readonly', (s) => s.get(key));
 }
 
-export async function idbPut(store: StoreName, key: string, value: unknown): Promise<void> {
-  await run(store, 'readwrite', (s) => s.put(value, key));
+/** Whether there is a record, without reading it. */
+export async function idbHas(store: StoreName, key: string): Promise<boolean> {
+  return (await run<IDBValidKey | undefined>(store, 'readonly', (s) => s.getKey(key))) !== undefined;
 }
 
 export async function idbDelete(store: StoreName, key: string): Promise<void> {

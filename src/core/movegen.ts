@@ -3,78 +3,13 @@
 // One row search (Appel-Jacobson anchors + precomputed cross-check masks) runs on the board and on its transpose.
 
 import { BOARD_SIZE, CENTER } from './board';
+import { childOf, step, type Trie } from './trie';
 import type { Board, Rules, Tile } from './types';
 
 const N = BOARD_SIZE;
 const EMPTY = -1;
 /** A board letter outside the alphabet: it continues no word. */
 const UNKNOWN = -2;
-
-/**
- * Compact trie in typed arrays; node 0 is the root. A node's children are the consecutive nodes starting at
- * `firstChild`, one per set bit of its child mask, in bit order. Letter index b < 32 is bit b of `lo`, the
- * rest are bit b - 32 of `hi` (Russian has 33 letters).
- */
-export interface Trie {
-  firstChild: Int32Array;
-  lo: Int32Array;
-  hi: Int32Array;
-  terminal: Uint8Array;
-}
-
-/** Builds the trie from words of 2..15 letters; words with letters outside `alphabet` are skipped. */
-export function buildTrie(words: Iterable<string>, alphabet: readonly string[]): Trie {
-  const code = new Int8Array(0x10000).fill(EMPTY);
-  alphabet.forEach((letter, i) => (code[letter.charCodeAt(0)] = i));
-
-  const list: string[] = [];
-  let letters = 0;
-  outer: for (const word of words) {
-    if (word.length < 2 || word.length > N) continue;
-    for (let i = 0; i < word.length; i += 1) if (code[word.charCodeAt(i)] < 0) continue outer;
-    list.push(word);
-    letters += word.length;
-  }
-  // Any total order works: words sharing a prefix end up contiguous, so every node owns a range of the list.
-  list.sort();
-
-  const capacity = letters + 1;
-  const firstChild = new Int32Array(capacity);
-  const lo = new Int32Array(capacity);
-  const hi = new Int32Array(capacity);
-  const terminal = new Uint8Array(capacity);
-  let size = 1;
-  const stack = [0, 0, list.length, 0]; // node, from, to, depth
-  while (stack.length > 0) {
-    const depth = stack.pop()!;
-    const to = stack.pop()!;
-    let from = stack.pop()!;
-    const node = stack.pop()!;
-    while (from < to && list[from].length === depth) {
-      terminal[node] = 1;
-      from += 1;
-    }
-    let count = 0;
-    for (let i = from; i < to; i = groupEnd(list, i, to, depth)) {
-      const b = code[list[i].charCodeAt(depth)];
-      if (b < 32) lo[node] |= 1 << b;
-      else hi[node] |= 1 << (b - 32);
-      count += 1;
-    }
-    firstChild[node] = size;
-    size += count;
-    for (let i = from, end = 0; i < to; i = end) {
-      end = groupEnd(list, i, to, depth);
-      stack.push(childOf(lo, hi, firstChild, node, code[list[i].charCodeAt(depth)]), i, end, depth + 1);
-    }
-  }
-  return {
-    firstChild: firstChild.slice(0, size),
-    lo: lo.slice(0, size),
-    hi: hi.slice(0, size),
-    terminal: terminal.slice(0, size)
-  };
-}
 
 export function hasAnyMove(board: Board, rack: Tile[], trie: Trie, alphabet: readonly string[], rules: Rules): boolean {
   if (rack.length === 0) return false;
@@ -227,32 +162,4 @@ function transpose(grid: Int8Array): Int8Array {
   const out = new Int8Array(N * N);
   for (let y = 0; y < N; y += 1) for (let x = 0; x < N; x += 1) out[x * N + y] = grid[y * N + x];
   return out;
-}
-
-/** The child of `node` for letter `b`, or -1. */
-function step(trie: Trie, node: number, b: number): number {
-  if (b < 0) return -1;
-  const present = b < 32 ? (trie.lo[node] >>> b) & 1 : (trie.hi[node] >>> (b - 32)) & 1;
-  return present ? childOf(trie.lo, trie.hi, trie.firstChild, node, b) : -1;
-}
-
-/** The child of `node` for letter `b`, which must be present: its rank among the node's child bits. */
-function childOf(lo: Int32Array, hi: Int32Array, firstChild: Int32Array, node: number, b: number): number {
-  return (
-    firstChild[node] +
-    (b < 32 ? popcount(lo[node] & ~(-1 << b)) : popcount(lo[node]) + popcount(hi[node] & ~(-1 << (b - 32))))
-  );
-}
-
-function groupEnd(list: string[], from: number, to: number, depth: number): number {
-  const c = list[from].charCodeAt(depth);
-  let end = from + 1;
-  while (end < to && list[end].charCodeAt(depth) === c) end += 1;
-  return end;
-}
-
-function popcount(v: number): number {
-  v -= (v >>> 1) & 0x55555555;
-  v = (v & 0x33333333) + ((v >>> 2) & 0x33333333);
-  return Math.imul((v + (v >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24;
 }

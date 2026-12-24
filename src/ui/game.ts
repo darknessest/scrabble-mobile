@@ -1,6 +1,6 @@
 import type { AppActions, AppState, LocalPlacement, ShownRules } from '../app/types';
 import type { PlayerId } from '../core/types';
-import { dictKeyFor } from '../dict/dictionary';
+import { dictKeyFor } from '../dict/stored';
 import { createBoard, type FlightHooks, type Launch, type WordLook } from './board';
 import { createCursor } from './cursor';
 import { attr, byKey, h, icon, list, setIcon, show, text } from './dom';

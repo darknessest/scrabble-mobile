@@ -1,10 +1,11 @@
 // The endgame scan, run by endgame.worker.ts.
 
 import type { DictKey } from '../app/types';
-import { buildTrie, hasAnyMove, type Trie } from '../core/movegen';
+import { hasAnyMove } from '../core/movegen';
 import { alphabet } from '../core/tiles';
+import type { Trie } from '../core/trie';
 import type { Board, Language, RuVariant, Tile } from '../core/types';
-import { dictKeyFor, loadWordArray } from '../dict/dictionary';
+import { dictKeyFor, loadDict } from '../dict/stored';
 
 export interface ScanRequest {
   id: number;
@@ -22,23 +23,20 @@ export interface ScanReply {
   result: ScanResult;
 }
 
-// One trie at a time: a game uses a single dictionary and a Russian trie is large.
-let cached: { key: DictKey; trie: Promise<Trie | null> } | null = null;
+// One list at a time: a game uses a single dictionary.
+let cached: { key: DictKey; trie: Trie } | null = null;
 
-async function trieFor(key: DictKey, language: Language): Promise<Trie | null> {
+async function trieFor(key: DictKey): Promise<Trie | null> {
   if (cached?.key !== key) {
-    cached = { key, trie: loadWordArray(key).then((words) => words && buildTrie(words, alphabet(language))) };
+    const stored = await loadDict(key);
+    cached = stored && { key, trie: stored.trie };
   }
-  const { trie } = cached;
-  const result = await trie.catch(() => null);
-  // A missing or broken dictionary is looked up again next time.
-  if (!result && cached?.trie === trie) cached = null;
-  return result;
+  return cached?.trie ?? null;
 }
 
 export async function scan(request: ScanRequest): Promise<ScanResult> {
   try {
-    const trie = await trieFor(dictKeyFor(request.language, request.ruVariant), request.language);
+    const trie = await trieFor(dictKeyFor(request.language, request.ruVariant));
     if (!trie) return 'unavailable';
     const letters = alphabet(request.language);
     const rules = { minWordLength: request.minWordLength };

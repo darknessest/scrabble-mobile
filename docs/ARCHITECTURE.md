@@ -4,7 +4,7 @@ Offline-first PWA for the crossword tile game: solo, or two players over WebRTC.
 
 ```
 src/
-  core/        pure rules: types, tiles, board, rules, movegen          (no DOM, no IO)
+  core/        pure rules: types, tiles, board, rules, trie, movegen    (no DOM, no IO)
   workers/     endgame.worker.ts: "can anybody still move?" scan
   dict/        dictionary download, storage, lookup
   storage/     IndexedDB access + game snapshot persistence
@@ -45,26 +45,26 @@ the exports listed below.
   - `endNoMoves(state): GameState`: end with `no_moves` (the host calls it after the worker reports that nobody can move); same
     adjustment as scoreless.
   - `toView(state, viewer): GameView`: redacts the bag (count only) and every other rack (count only).
-- `movegen.ts`: `buildTrie(words, alphabet): Trie` (compact typed arrays), `hasAnyMove(board, rack, trie, alphabet, rules): boolean`.
-  Same rules as `evaluate` (min length on the main word only, cross words of at least 2), blanks as wildcards. One row search, run on
-  the board and on its transpose.
+- `trie.ts`: `buildTrie(words, alphabet): Trie` (a word list as a graph in typed arrays; equal endings are stored once),
+  `hasWord(trie, word, alphabet)`. `movegen.ts`: `hasAnyMove(board, rack, trie, alphabet, rules): boolean`.
 - `src/workers/endgame.worker.ts` plus `src/app/endgame.ts`: `checkStuck(state, ruVariant): Promise<'stuck' | 'moves' | 'unavailable'>`.
   Runs only on the host or solo device, only when the bag is empty, once per `sessionId:moveNumber`. It needs a module Worker:
   without one the answer is `unavailable` and the players end the game by passing. It never runs on the main thread.
 
 ## Dictionaries and storage (src/dict, src/storage, src/platform)
 
-- `dict/dictionary.ts`: `dictKeyFor(language, ruVariant): DictKey`, `dictStatus(): Promise<Record<DictKey, {ready, words?}>>`
-  (metadata only, never parses the word data), `ensureDict(key, onProgress?): Promise<WordList & { size }>` (IndexedDB first, then
-  download; concurrent calls share one in-flight promise; at most one key in memory per language), `loadWordArray(key):
-  Promise<string[] | null>` (IndexedDB only, used by the worker). Downloaded `*.json.gz` sources are flattened
-  to an uppercase, newline-joined word list (2–15 letters, alphabet letters only) and stored as one string with a format version, so
-  a format change forces a fresh download. A failed download is never stored; there are no tiny fallback word lists.
-- `storage/db.ts`: a small IndexedDB wrapper (`idbGet`, `idbPut`, `idbDelete`, and `idbAtomic` for several steps in one
+- `dict/stored.ts`: how a word list is kept in `dicts` (`{key}` = `{ format, words, trie }`, `{key}:meta` = `{ format, words, savedAt }`),
+  `dictKeyFor(language, ruVariant): DictKey`, `loadDict(key)` (IndexedDB only; the endgame worker reads the same record).
+- `dict/dictionary.ts`: `dictStatus(): Promise<Record<DictKey, {ready, words?}>>` (reads the small records only),
+  `ensureDict(key, onProgress): Promise<WordList & {size}>`: the stored graph is read in one piece and looked up as it is. When there
+  is none, `dict/prepare.ts` makes it in `workers/dict.worker.ts`, off the main thread: from the text or the parked list an earlier
+  version left, else from the gzipped entry list (streamed, with progress). A failed download is never stored; there are no
+  fallback word lists.
+- `storage/db.ts`: a small IndexedDB wrapper (`idbGet`, `idbHas`, `idbDelete`, and `idbAtomic` for several steps in one
   transaction). A blocked upgrade is not fatal. The upgrade from
   the previous app parks its `last-session` record in `kv` and its downloaded dictionaries as `legacy:{key}` in `dicts`; if
-  carrying the dictionaries aborts the upgrade, it retries without them. `dict/dictionary.ts` converts a parked dictionary on
-  first read.
+  carrying the dictionaries aborts the upgrade, it retries without them. `dict/prepare.ts` converts a parked dictionary when
+  it is first needed.
 - `storage/persist.ts`: `Snapshot { schema: 4, savedAt, role, me, session, game | null, view | null, room | null, turnMsLeft,
   placements?, rackOrder?, page?, since?, method? }` (the optional fields came later; older builds ignore them), kept under three
   keys that never replace each other: `snapshot:solo`, `snapshot:friend` (a started two-player game, host or client) and

@@ -4,7 +4,7 @@
 import { applyAction, endIfScoreless, endNoMoves, evaluate, newGame, resolvePlacements, toView } from '../core/rules';
 import { alphabet, shuffle } from '../core/tiles';
 import type { Action, ApplyResult, Evaluation, GameState, GameView, MoveError, PlayerId } from '../core/types';
-import { dictKeyFor } from '../dict/dictionary';
+import { dictKeyFor } from '../dict/stored';
 import { PROTOCOL_VERSION } from '../net/protocol';
 import type { ClientIntent, ClockInfo, SessionInfo, SessionSettings, WireMessage } from '../net/protocol';
 import { byHand, inviteOf, outranks, playedAt, slotOf } from '../storage/persist';
