@@ -73,15 +73,15 @@ the exports listed below.
   `clearSnapshot(slot, session?)`. A save never writes without looking: in one transaction it reads the slot and leaves a newer
   save by another `page` alone (`outranks`). In the same game that is the one with more turns taken (a turn that ran out is none:
   a window left open passes its turns by itself), or, when both have played this turn, the one saved first; for a guest's copy it
-  is the host's whole game. Of two games of a kind it is the one played on or taken up last (`since`), and an unfinished solo game
-  stays until a new hand has its first turn. So one game of each kind is kept: of two played at once in two tabs, the one with the
-  last turn.
+  is the host's whole game. Of two games of a kind it is the one played on or taken up last (`since`; a time still to come, from a
+  clock that was put back, counts as long ago). An unfinished solo game stays until a new hand has its first turn. So one game of
+  each kind is kept: of two played at once in two tabs, the one with the last turn.
   The database can answer a closing page too late, so a page that is left (`leaving`) also puts its solo or friend snapshot into
-  `localStorage` (`scrabble.left.*`), which is written at once; the next load files it by the same rule. A solo tab that is looked
-  at again, or whose save gave way, takes over the last turn played in another one (`follow`), so nobody plays on from an old
-  board. Loading moves the single `snapshot` of earlier versions, and the previous app's `last-session` record, to their slot in
-  the same transaction; a save there that is further in the same game, or another game in which somebody took a turn later, wins.
-  `clearSnapshot` can name the session it means.
+  `localStorage` (`scrabble.left.*`), which is written at once; the next load files it by the same rule, and a later save of that
+  page drops it. A solo tab that is looked at again, or whose save gave way, takes over the last turn played in another one
+  (`follow`), so nobody plays on from an old board. Loading moves the single `snapshot` of earlier versions, and the previous
+  app's `last-session` record, to their slot in the same transaction; a save there that is further in the same game, or another
+  game in which somebody took a turn later, wins. `clearSnapshot` can name the session it means.
 - `platform/sw.ts` + `public/sw.js` (generated precache list via a Vite plugin): `registerServiceWorker(onUpdateReady)`, `applyUpdate()`.
   The whole build, including the worker chunk, is precached on first load. The shell is cache-first. A new version waits until the
   user applies it (there is no unregister-and-reload button); the tab that applies it reloads. The newest previous build's cache

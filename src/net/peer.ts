@@ -518,8 +518,9 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
       if (back) refresh();
     }
     if (beating) {
-      // A hidden tab's timers may run only once a minute, but messages still arrive: it answers those.
-      if (frames && Date.now() - beatSentAt >= BEAT_MS) sendBeat();
+      // A hidden tab's timers may run only once a minute, but messages still arrive: it answers those. (Every one of them, though
+      // they come a little sooner or later than BEAT_MS apart.)
+      if (frames && Date.now() - beatSentAt >= BEAT_MS - 1000) sendBeat();
       return;
     }
     if (msg?.t === 'game') {
@@ -527,7 +528,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
       core.receive(msg.data);
     } else if (msg?.t === 'peer') {
       peerPresent = msg.present === true;
-      heard(false);
+      heard(role === 'client' && beats && peerPresent); // I am back: a host that fell asleep meanwhile still has to be heard
       if (!peerPresent) framesAcked = false; // a returning client confirms frames again
       log(`opponent ${peerPresent ? 'present' : 'absent'}`);
       if (peerPresent && role === 'client') sendHello();

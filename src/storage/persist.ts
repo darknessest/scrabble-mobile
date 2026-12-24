@@ -52,30 +52,37 @@ export const byHand = (e: HistoryEntry | undefined): boolean => !!e && !(e.type 
 /** How much further `a` is than `b`, two saves of the same game. */
 const ahead = (a: Snapshot, b: Snapshot) => turnsOf(a).length - turnsOf(b).length || history(a).length - history(b).length;
 /** When the last turn ended: two saves equally far with different ones have gone separate ways. */
-export const lastAt = (snap: Snapshot) => history(snap).at(-1)?.at;
+const lastAt = (snap: Snapshot) => history(snap).at(-1)?.at;
+/** When somebody last took a turn. */
+export const playedAt = (snap: Snapshot) => turnsOf(snap).at(-1)?.at ?? 0;
+/** A time still to come is from a clock that has been put back since: it counts as long ago, or nothing could follow it. */
+const past = (at: number) => (at > Date.now() ? 1 : at);
+/** When its page last took it up or saw a turn played. A save of an earlier version has only the turn to go by. */
+const sinceOf = (snap: Snapshot) => past(snap.since ?? playedAt(snap));
 
 /**
- * Whether `stored`, written by another page, stays when this page would save `snap` in its place. In the same game the one that is
- * further stays, or the one that was saved first when both have played this turn. Of two games of a kind the one played on or taken
- * up last stays, and a new solo hand never replaces an unfinished game before its first turn.
+ * Whether `stored` stays when a page would save `snap` in its place. An unfinished solo game stays until a new hand has its first
+ * turn. Otherwise a page replaces what it wrote itself, and what another page wrote unless that is newer: in the same game the one
+ * that is further, or that was saved first when both have played this turn; of two games of a kind the one played on or taken up last.
  */
 export function outranks(stored: Snapshot, snap: Snapshot): boolean {
+  const same = stored.session.id === snap.session.id;
+  const newHand = snap.role === 'solo' && !turnsOf(snap).length;
+  if (!same && newHand && turnsOf(stored).length && !stored.game?.ended) return true;
   if (stored.page === snap.page) return false;
-  if (stored.session.id === snap.session.id) {
+  if (same) {
     // The host's whole game, and its guest's copy in the same browser.
     if (!stored.game !== !snap.game) return !!stored.game;
     const further = ahead(stored, snap);
     if (further) return further > 0;
     if (lastAt(stored) !== lastAt(snap)) return true;
-  } else if (snap.role === 'solo' && !turnsOf(snap).length && turnsOf(stored).length && !stored.game?.ended) {
-    return true;
   }
-  return (stored.since ?? 0) > (snap.since ?? 0);
+  return sinceOf(stored) > sinceOf(snap);
 }
 
 /**
- * localStorage: the game of a page as it was left. The database may answer a closing page too late, this is written at once. The next
- * load files it like any other save. An invite needs none: nothing is played on it.
+ * localStorage: the game of a page as it was left. The database may answer a closing page too late, this is written at once. The
+ * next load files it like any other save. An invite needs none: nothing is played on it.
  */
 const leftKey = (slot: SavedSlot) => `scrabble.left.${slot}`;
 function leftIn(slot: SavedSlot): Snapshot | null {
@@ -113,7 +120,11 @@ export async function saveSnapshot(snapshot: Snapshot, leaving = false): Promise
     kv.put(snapshot, slotKey(slot));
     return snapshot;
   });
-  if (slot === 'friend' && snapshot.game && kept === snapshot) dropInviteOf(snapshot).catch(() => undefined); // loading ignores it too
+  if (kept !== snapshot) return kept;
+  // It landed, so what this page left behind before is out of date: it must not come back once the game is removed.
+  const left = leftIn(slot);
+  if (left && left.page === snapshot.page && left.savedAt <= snapshot.savedAt) setLeft(slot, null);
+  if (slot === 'friend' && snapshot.game) dropInviteOf(snapshot).catch(() => undefined); // loading ignores it too
   return kept;
 }
 
@@ -144,7 +155,7 @@ export async function loadSnapshots(): Promise<SavedSlots> {
       };
       for (const { slot, snap } of left) {
         const held = found[slot];
-        if (snap && (!held || (held.page === snap.page ? snap.savedAt > held.savedAt : !outranks(held, snap)))) file(slot, snap);
+        if (snap && (!held || (held.page === snap.page ? newer(snap, held) > 0 : !outranks(held, snap)))) file(slot, snap);
       }
       // A save from before the slots, and the previous app's record, move to their slot in this one transaction: the copy is
       // written before the original goes, and an interruption leaves both as they were. A tab still on the last version writes the
@@ -168,10 +179,9 @@ export async function loadSnapshots(): Promise<SavedSlots> {
   return slots!;
 }
 
-/** Of two saves, one of which does not say which page wrote it: above zero when `a` is the newer one. */
+/** Of two saves by one page, or one of which does not say which page wrote it: above zero when `a` is the newer one. */
 function newer(a: Snapshot, b: Snapshot): number {
-  const turnAt = (snap: Snapshot) => turnsOf(snap).at(-1)?.at ?? 0;
-  const played = a.session.id === b.session.id ? Number(!!a.game) - Number(!!b.game) || ahead(a, b) : turnAt(a) - turnAt(b);
+  const played = a.session.id === b.session.id ? Number(!!a.game) - Number(!!b.game) || ahead(a, b) : past(playedAt(a)) - past(playedAt(b));
   return played || a.savedAt - b.savedAt;
 }
 

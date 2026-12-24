@@ -7,7 +7,7 @@ import type { Action, ApplyResult, Evaluation, GameState, GameView, MoveError, P
 import { dictKeyFor } from '../dict/dictionary';
 import { PROTOCOL_VERSION } from '../net/protocol';
 import type { ClientIntent, ClockInfo, SessionInfo, SessionSettings, WireMessage } from '../net/protocol';
-import { byHand, inviteOf, lastAt, outranks, slotOf } from '../storage/persist';
+import { byHand, inviteOf, outranks, playedAt, slotOf } from '../storage/persist';
 import type { SavedSlot, Snapshot } from '../storage/persist';
 import type { AppDeps, Dictionary, Link } from './deps';
 import { ERROR_TEXT, errorText } from './errors';
@@ -389,6 +389,7 @@ export function createApp(deps: AppDeps): App {
     if (left > BUZZER_MS || laidAt > clock.now() + left) return;
     if (!evaluation?.ok || unchecked || exchange.active || awaitingHost || placements === buzzed) return;
     buzzed = placements;
+    if (state.ui.sheet === 'blank') setUi({ sheet: null, blankFor: null }); // one tile more would have been too late
     buzzing = true;
     actions.play();
     buzzing = false;
@@ -1136,11 +1137,11 @@ export function createApp(deps: AppDeps): App {
     deps.storage.load().then(({ solo }) => game === seen && solo && follow(solo), () => undefined);
   }
 
-  /** Takes over my solo game as another tab or window has saved it, when it was played on there. */
+  /** Takes over my solo game as another tab or window has saved it, when somebody played on there (a turn that ran out is no reason). */
   function follow(theirs: Snapshot): boolean {
     const mine = snapshot();
     if (mine?.role !== 'solo' || theirs.session.id !== mine.session.id) return false;
-    if (!outranks(theirs, mine) || lastAt(theirs) === lastAt(mine)) return false;
+    if (!outranks(theirs, mine) || playedAt(theirs) === playedAt(mine)) return false;
     restore(theirs);
     return true;
   }
