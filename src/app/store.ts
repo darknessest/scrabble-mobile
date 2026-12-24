@@ -32,6 +32,8 @@ const SLOW_MS = 65_000;
 const BUZZER_MS = 400;
 /** Host: how long after the deadline the guest may still be heard, for a word played at 0:00 over a slow link. */
 const LATE_MS = 1000;
+/** A guest's word waits at most this long for the list the host is still reading. */
+const EARLY_MS = 15_000;
 const COUNTDOWN_MS = 3000;
 const LOG_LINES = 200;
 /** How long the link of a game I just left stays open, so the goodbye still goes out on it. */
@@ -182,7 +184,7 @@ export function createApp(deps: AppDeps): App {
   let readyOnLoad: DictKey | null = null;
   // Authority: its Rematch, held while the next game's dictionary is not in memory yet; marked once it is in.
   let rematchOnLoad: DictKey | null = null;
-  let early: { intent: ClientIntent; game: GameState } | null = null; // see judgeEarly
+  let early: { intent: ClientIntent; game: GameState; last: boolean } | null = null; // see judgeEarly
   let overShownFor = '';
   let timeoutShownFor = '';
   let toastSeq = 0;
@@ -1009,13 +1011,22 @@ export function createApp(deps: AppDeps): App {
     const moveNumber = game.moveNumber;
     const result = act(opponent, intent.action);
     if (result.ok) return;
-    if (result.error === 'no_dictionary' && wordsKey && state.dicts[wordsKey].state === 'ready') early = { intent, game };
-    else send({ t: 'reject', error: result.error, word: result.word, moveNumber });
+    if (result.error === 'no_dictionary' && wordsKey && state.dicts[wordsKey].state === 'ready' && !early?.last) {
+      const held = game;
+      if (early?.game !== held) clock.setTimeout(() => early?.game === held && judgeEarly(), EARLY_MS);
+      early = { intent, game, last: false };
+    } else send({ t: 'reject', error: result.error, word: result.word, moveNumber });
   }
 
-  /** The list is on this device but was still being read when a word of the guest's came: it is judged now, as if it came now. */
+  /**
+   * The list is on this device but was still being read when a word of the guest's came: it is judged when that is done, or refused
+   * after EARLY_MS. Not in a window that has lost its seat: the guest plays on in the other one.
+   */
   function judgeEarly() {
-    if (early && early.game === game) onIntent(early.intent);
+    if (early && early.game === game && !takenOver()) {
+      early.last = true;
+      onIntent(early.intent);
+    }
     early = null;
   }
 

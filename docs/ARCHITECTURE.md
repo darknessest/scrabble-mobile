@@ -88,8 +88,8 @@ the exports listed below.
   starts after the first picture and revalidates each file (`cache: 'no-cache'`), so what the page has just loaded is not
   downloaded twice; it fails, to be tried again, when `index.html` names files of another build (a release that lands meanwhile).
   The shell is cache-first. A new version waits until the user applies it (there is no unregister-and-reload
-  button); the tab that applies it reloads. The newest previous build's cache is kept and serves same-origin misses, so other tabs
-  still on that build keep loading its lazy chunks offline. The iOS launch images (`public/splash/`) and the 512 px icons stay out
+  button); the tab that applies it reloads. The caches of the two newest previous builds are kept and serve same-origin misses, so
+  other tabs still on one keep loading its lazy chunks. The iOS launch images (`public/splash/`) and the 512 px icons stay out
   of the precache: they are read only while the app is added to the Home Screen.
 
 ## Networking (src/net, relay/)
@@ -153,8 +153,8 @@ the exports listed below.
   each peer's `toView`, persists the snapshot, and arms the timer and the endgame check. An action that arrives after the
   turn's deadline times the turn out instead (see the buzzer below for the two exceptions). The client sends intents and keeps
   its draft until `state` (moveNumber changed) or `reject` arrives; word errors are left to the host's dictionary, so only
-  geometry and rack errors stay local. A guest's word that comes while the host still reads its list waits for it (`early`), and the
-  turn does not run out meanwhile. Tiles placed while waiting stay through the other player's turn unless one of their
+  geometry and rack errors stay local. A guest's word that comes while the host still reads its list waits for it (`early`, at
+  most 15 s), and the turn does not run out meanwhile. Tiles placed while waiting stay through the other player's turn unless one of their
   squares was taken.
 - Saved games: `state.saved` offers the solo game (once a turn was played) and the one with a friend on Home. A finished game
   with a friend stays for 30 minutes, for its results and the rematch. An invite younger than that (and than the last game with a

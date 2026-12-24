@@ -14,25 +14,33 @@ self.addEventListener('install', (event) => {
   event.waitUntil(precache());
 });
 
-/** A release that lands meanwhile may answer with its own index.html, whose files are not among these: the browser then tries again. */
+/**
+ * All of the build or nothing: the browser tries again after a failure. A release that lands meanwhile may have taken files away, or
+ * answer with its own index.html, whose files are not among these.
+ */
 async function precache() {
-  const cache = await caches.open(CACHE);
-  await cache.addAll([...PRECACHED].map((url) => new Request(url, { cache: 'no-cache' })));
-  const page = await (await cache.match(INDEX)).text();
-  const missing = [...page.matchAll(/(?:src|href)="([^"]*\/assets\/[^"]+)"/g)].find(([, path]) => !PRECACHED.has(new URL(path, INDEX).href));
-  if (!missing) return;
-  await caches.delete(CACHE);
-  throw new Error(`${missing[1]} belongs to another build`);
+  try {
+    const cache = await caches.open(CACHE);
+    await cache.addAll([...PRECACHED].map((url) => new Request(url, { cache: 'no-cache' })));
+    const page = await (await cache.match(INDEX)).text();
+    for (const [, path] of page.matchAll(/(?:src|href)="([^"]*\/assets\/[^"]+)"/g)) {
+      if (!PRECACHED.has(new URL(path, INDEX).href)) throw new Error(`${path} belongs to another build`);
+    }
+  } catch (e) {
+    await caches.delete(CACHE);
+    throw e;
+  }
 }
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      // Keep the newest previous build: tabs still running it keep loading its lazy chunks (the endgame worker) offline.
+      // Keep the two newest previous builds: tabs still running one keep loading its lazy chunks (workers, QR) from here. Two, as
+      // the newest may have been installed and never used.
       .then((keys) => {
         const old = keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE).sort(); // versions sort by build time
-        return Promise.all(old.slice(0, -1).map((k) => caches.delete(k)));
+        return Promise.all(old.slice(0, -2).map((k) => caches.delete(k)));
       })
       .then(() => self.clients.claim()),
   );

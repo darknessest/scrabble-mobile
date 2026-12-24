@@ -113,6 +113,9 @@ export default defineConfig(({ command, mode }) => {
         !env.VITE_DICT_BASE && { 'import.meta.env.VITE_DICT_BASE': JSON.stringify(DEV_DICT_PATH) }),
     },
     worker: { format: 'es' },
+    // The QR libraries share a helper of 100 bytes. As a file of its own it is one more request that can fail, and Safari never asks
+    // again for a file that failed under another one.
+    build: { rollupOptions: { output: { experimentalMinChunkSize: 2000 } } },
     plugins: [devDictionaries(), swPrecache(version)],
     test: {
       environment: 'node',

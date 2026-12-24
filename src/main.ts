@@ -27,9 +27,13 @@ function takeLaunch(): 'solo' | 'host' | null {
   return go === 'solo' || go === 'host' ? go : null;
 }
 
+/** A download that hangs must not keep the service worker from installing. */
+const QR_WAIT_MS = 10_000;
 // What the first picture does not need comes after it, one by one: the QR libraries, then the service worker. By then the browser's
 // cache holds all that the page uses, so the install does not download it a second time.
-const settled = new Promise((done) => addEventListener('load', done)).then(preloadQr);
+const settled = new Promise((done) => addEventListener('load', done)).then(() =>
+  Promise.race([preloadQr(), new Promise((done) => setTimeout(done, QR_WAIT_MS))]),
+);
 
 const app = createApp({
   version: __APP_VERSION__,
