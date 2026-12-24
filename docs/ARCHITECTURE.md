@@ -53,8 +53,9 @@ the exports listed below.
 
 ## Dictionaries and storage (src/dict, src/storage, src/platform)
 
-- `dict/stored.ts`: how a word list is kept in `dicts` (`{key}` = `{ format, words, trie }`, `{key}:meta` = `{ format, words, savedAt }`),
-  `dictKeyFor(language, ruVariant): DictKey`, `loadDict(key)` (IndexedDB only; the endgame worker reads the same record).
+- `dict/stored.ts`: how a word list is kept in `dicts` (`{key}` = `{ format, words, trie }`, `{key}:meta` = `{ format, words,
+  savedAt }`), `dictKeyFor(language, ruVariant): DictKey`, `loadDict(key)` (IndexedDB only; the endgame worker reads the same
+  record).
 - `dict/dictionary.ts`: `dictStatus(): Promise<Record<DictKey, {ready, words?}>>` (reads the small records only),
   `ensureDict(key, onProgress): Promise<WordList & {size}>`: the stored graph is read in one piece and looked up as it is. When there
   is none, `dict/prepare.ts` makes it in `workers/dict.worker.ts`, off the main thread: from the text or the parked list an earlier
@@ -75,18 +76,21 @@ the exports listed below.
   a window left open passes its turns by itself), or, when both have played this turn, the one saved first; for a guest's copy it
   is the host's whole game. Of two games of a kind it is the one played on or taken up last (`since`; a time still to come, from a
   clock that was put back, counts as long ago). An unfinished solo game stays until a new hand has its first turn. So one game of
-  each kind is kept: of two played at once in two tabs, the one with the last turn.
-  The database can answer a closing page too late, so a page that is left (`leaving`) also puts its solo or friend snapshot into
-  `localStorage` (`scrabble.left.*`), which is written at once; the next load files it by the same rule, and a later save of that
-  page drops it. A solo tab that is looked at again, or whose save gave way, takes over the last turn played in another one
-  (`follow`), so nobody plays on from an old board. Loading moves the single `snapshot` of earlier versions, and the previous
-  app's `last-session` record, to their slot in the same transaction; a save there that is further in the same game, or another
-  game in which somebody took a turn later, wins. `clearSnapshot` can name the session it means.
-- `platform/sw.ts` + `public/sw.js` (generated precache list via a Vite plugin): `registerServiceWorker(onUpdateReady)`, `applyUpdate()`.
-  The whole build, including the worker chunk, is precached on first load. The shell is cache-first. A new version waits until the
-  user applies it (there is no unregister-and-reload button); the tab that applies it reloads. The newest previous build's cache
-  is kept and serves same-origin misses, so other tabs still on that build keep loading its lazy chunks offline. The iOS launch
-  images (`public/splash/`) stay out of the precache: they are read only while the app is added to the Home Screen.
+  each kind is kept: of two played at once in two tabs, the one with the last turn. The database can answer a closing page too
+  late, so a page that is left (`leaving`) also puts its solo or friend snapshot into `localStorage` (`scrabble.left.*`), which is
+  written at once; the next load files it by the same rule, and a later save of that page drops it. `everSaved` says without a
+  read whether this device has ever saved a game: only then Home waits for the saves (at most 100 ms) before it is drawn. A solo
+  tab that is looked at again, or whose save gave way, takes over the last turn played in another one (`follow`), so nobody plays
+  on from an old board. Loading moves the single `snapshot` of earlier versions, and the previous app's `last-session` record, to
+  their slot in the same transaction; a save there that is further in the same game, or another game in which somebody took a turn
+  later, wins. `clearSnapshot` can name the session it means.
+- `platform/sw.ts` + `public/sw.js` (generated precache list via a Vite plugin): `registerServiceWorker(onUpdateReady)`,
+  `applyUpdate()`. The whole build, including the worker chunk and the QR libraries, is precached on first load. The install
+  starts after the first picture and revalidates each file (`cache: 'no-cache'`), so what the page has just loaded is not
+  downloaded twice. The shell is cache-first. A new version waits until the user applies it (there is no unregister-and-reload
+  button); the tab that applies it reloads. The newest previous build's cache is kept and serves same-origin misses, so other tabs
+  still on that build keep loading its lazy chunks offline. The iOS launch images (`public/splash/`) and the 512 px icons stay out
+  of the precache: they are read only while the app is added to the Home Screen.
 
 ## Networking (src/net, relay/)
 
@@ -120,7 +124,8 @@ the exports listed below.
   `relayToken()` (one per device: 128 random bits, base64url, kept in `localStorage` under `relay-token`, created at startup). Codes
   are 6 characters of Crockford base32, shown as `K7Q-XM2`.
 - `qr.ts`: `qrDataUrl(text)` and `scanFrames(video, onCode)`, which uses BarcodeDetector when available and falls back to a
-  throttled, downscaled jsQR scan.
+  throttled, downscaled jsQR scan. `qrcode` and `jsqr` are chunks of their own; `preloadQr()` loads what the device needs right after
+  the first picture.
 - `relay/`: a Worker plus a Durable Object per room (SQLite-backed, WebSocket hibernation). `GET /room/:code?role=host|client&token=…`
   upgrades to WebSocket; a missing or malformed token gets 403. The first socket of a role binds the role to its token until the
   room expires; a socket with another token is closed with 4003. One exception: while the host keeps the client's seat open
@@ -142,7 +147,7 @@ the exports listed below.
 
 ## App and view (src/app, src/ui)
 
-- `app/store.ts`: `createApp(deps): { getState, actions: AppActions, subscribe }`. One `AppState` object. Views render on
+- `app/store.ts`: `createApp(deps): { getState, actions: AppActions, subscribe, drawable }`. One `AppState` object. Views render on
   `requestAnimationFrame` after changes.
 - The session authority (host or solo) runs every action through `core/rules` with the session dictionary, then broadcasts
   each peer's `toView`, persists the snapshot, and arms the timer and the endgame check. An action that arrives after the

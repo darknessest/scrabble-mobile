@@ -9,9 +9,10 @@ const PRECACHED = new Set(BUILD.files.map(scoped));
 const INDEX = scoped('index.html');
 
 self.addEventListener('install', (event) => {
-  // No skipWaiting here: an update waits until the page asks for it (SKIP_WAITING).
+  // No skipWaiting here: an update waits until the page asks for it (SKIP_WAITING). 'no-cache' asks the server about every file, but
+  // what the browser holds already (just loaded by the page, or unchanged since the last build) is not downloaded again.
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll([...PRECACHED].map((url) => new Request(url, { cache: 'reload' })))),
+    caches.open(CACHE).then((cache) => cache.addAll([...PRECACHED].map((url) => new Request(url, { cache: 'no-cache' })))),
   );
 });
 

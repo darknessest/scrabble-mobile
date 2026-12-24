@@ -40,6 +40,8 @@ const BYE_MS = 250;
 const ROOM_MS = 30 * 60_000;
 /** A new game waits at most this long for the saved ones to be read: it must not replace one nobody was asked about. */
 const LOAD_MS = 3000;
+/** Home waits at most this long for them before it is drawn without. */
+const HOME_MS = 100;
 /** The link's detail once another tab or window of this device has taken the seat (net/peer.ts). */
 const TAKEN = 'Opened elsewhere';
 const REMOTE_ACTIONS = new Set(['move', 'pass', 'exchange']);
@@ -48,6 +50,8 @@ export interface App {
   getState(): AppState;
   actions: AppActions;
   subscribe(fn: (state: AppState) => void): () => void;
+  /** Resolves when the first picture can be drawn: at once, or with the saved games that Home will show. */
+  drawable: Promise<unknown>;
 }
 
 type PlayerAction = Exclude<Action, { type: 'timeout' }>;
@@ -1605,13 +1609,16 @@ export function createApp(deps: AppDeps): App {
     });
   }
   /** The saved games are known. Reading them takes some ten milliseconds; one that hangs is not waited for. */
-  function savesRead(): Promise<void> {
-    return Promise.race([reading, new Promise<void>((done) => clock.setTimeout(done, LOAD_MS))]);
+  function savesRead(most = LOAD_MS): Promise<void> {
+    return Promise.race([reading, new Promise<void>((done) => clock.setTimeout(done, most))]);
   }
   const joinRoom = deps.net.roomFromLocation();
   if (joinRoom) actions.join(joinRoom);
+  // Home drawn without its saved games would jump as they come in.
+  const wait = !state.role && !deps.env.launch && deps.storage.everSaved?.();
 
   return {
+    drawable: wait ? savesRead(HOME_MS) : Promise.resolve(),
     getState: () => state,
     actions,
     subscribe(fn) {

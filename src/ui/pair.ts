@@ -179,7 +179,9 @@ export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: stri
       (url) => {
         if (qrText === value) img.src = url;
       },
-      () => undefined
+      () => {
+        if (qrText === value) qrText = ''; // its library did not load: the next update tries again
+      }
     );
   }
 

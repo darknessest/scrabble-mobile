@@ -32,6 +32,8 @@ export interface AppDeps {
      */
     save(snapshot: Snapshot, leaving: boolean): Promise<Snapshot | null>;
     load(): Promise<SavedSlots>;
+    /** Known without a read: whether there may be something to load. */
+    everSaved?(): boolean;
     /** `session`: only while the slot holds that session. */
     clear(slot: SavedSlot, session?: string): Promise<void>;
   };

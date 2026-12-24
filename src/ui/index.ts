@@ -27,6 +27,7 @@ export interface UiApp {
   getState(): AppState;
   actions: AppActions;
   subscribe(fn: (s: AppState) => void): () => void;
+  drawable: Promise<unknown>;
 }
 
 /** Marks the history entry pushed while anything but plain Home is open, so Back does what the arrow does instead of leaving the app. */
@@ -275,7 +276,7 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     // The results are open already while they are held back.
     openSheet: (sheet) => (sheet === 'over' && hold ? endHold() : raw.openSheet(sheet))
   };
-  const ui: UiApp = { getState: () => app.getState(), actions: a, subscribe: (fn) => app.subscribe(fn) };
+  const ui: UiApp = { ...app, actions: a };
 
   const scanner = createScanner(() => app.getState().prefs.haptics, () => render(app.getState()));
   /** Opens the Join screen, with a code to correct when there is one. */
@@ -614,6 +615,8 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
   // iOS applies :active styles only to pages that listen for touches.
   document.addEventListener('touchstart', () => undefined, { passive: true });
 
-  app.subscribe(render);
-  render(app.getState());
+  void app.drawable.then(() => {
+    app.subscribe(render);
+    render(app.getState());
+  });
 }
