@@ -61,6 +61,7 @@ function devDictionaries(): Plugin {
  * app is precached on first load. The cache version also hashes the file contents, so any change to the output (even
  * under an unchanged commit version) is a new service worker with its own cache. Also pins the manifest id to the base
  * path: installed copies keep their identity and do not collide with other apps on the same GitHub Pages origin.
+ * splash/ stays out of both: iOS reads its launch images only while the app is added to the Home Screen.
  */
 function swPrecache(appVersion: string): Plugin {
   let outDir = '';
@@ -80,7 +81,7 @@ function swPrecache(appVersion: string): Plugin {
       const publicFiles = publicDir ? fs.readdirSync(publicDir, { recursive: true, encoding: 'utf8' }) : [];
       const files = [...Object.keys(bundle), ...publicFiles]
         .map((f) => f.split(path.sep).join('/'))
-        .filter((f) => f !== 'sw.js' && !f.endsWith('.map') && !f.split('/').some((part) => part.startsWith('.')))
+        .filter((f) => f !== 'sw.js' && !f.startsWith('splash/') && !f.endsWith('.map') && !f.split('/').some((part) => part.startsWith('.')))
         .filter((f) => fs.statSync(path.join(outDir, f)).isFile())
         .sort();
       const hash = createHash('sha256');

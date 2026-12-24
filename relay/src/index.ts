@@ -1,5 +1,7 @@
 // Signaling relay for the two-player game. Each room is one Durable Object holding at most one socket per role. The first
 // socket of a role binds that role to its device token; later sockets of the role are let in only with the same token.
+// The host may open the client seat ({t:'seat', open}): another device can then take it while no client is there, or while the
+// one there says its page is in the background ({t:'away', away}).
 // It forwards {t:'signal'} envelopes (WebRTC negotiation) to the other role and announces presence with {t:'peer', present}.
 //
 // Normally game traffic never passes through here. When two devices cannot link directly, the host escalates:
@@ -32,6 +34,8 @@ interface TurnCredentials {
 interface SocketInfo {
   /** IPv4 address or IPv6 /64 of the device: the broker's per-client budget. */
   client: string;
+  /** Client: its page is in the background. iOS keeps such a page's socket open, so a closed socket alone does not tell. */
+  away?: boolean;
 }
 
 type Role = 'host' | 'client';
@@ -127,7 +131,10 @@ export class Room extends DurableObject<Env> {
     const token = params.get('token')!;
     const bound = this.ctx.storage.kv.get<string>(`token:${role}`);
     if (bound === undefined) this.ctx.storage.kv.put(`token:${role}`, token);
-    else if (bound !== token) return reject(CLOSE_TAKEN, 'role taken by another device');
+    else if (bound !== token) {
+      if (role === 'host' || !this.seatFree()) return reject(CLOSE_TAKEN, 'role taken by another device');
+      this.ctx.storage.kv.put('token:client', token);
+    }
     const replacing = this.sockets(role).length > 0;
     for (const old of this.ctx.getWebSockets(role)) old.close(CLOSE_REPLACED, 'replaced by a newer connection');
     const [client, server] = Object.values(new WebSocketPair());
@@ -150,7 +157,7 @@ export class Room extends DurableObject<Env> {
     const bytes = new TextEncoder().encode(message).byteLength;
     if (bytes > MAX_GAME_BYTES) return ws.close(1009, 'message too big');
     if (!this.withinRate(ws)) return ws.close(1008, 'too many messages');
-    let envelope: { t?: unknown; data?: unknown } | null = null;
+    let envelope: { t?: unknown; data?: unknown; open?: unknown; away?: unknown } | null = null;
     try {
       envelope = JSON.parse(message);
     } catch {
@@ -170,6 +177,10 @@ export class Room extends DurableObject<Env> {
       this.forward(role, JSON.stringify({ t: 'game', data: envelope.data }));
     } else if (envelope?.t === 'turn-request' && role === 'host') {
       await this.grantTurn(ws);
+    } else if (envelope?.t === 'seat' && typeof envelope.open === 'boolean' && role === 'host') {
+      this.ctx.storage.kv.put('seatOpen', envelope.open);
+    } else if (envelope?.t === 'away' && typeof envelope.away === 'boolean' && role === 'client') {
+      ws.serializeAttachment({ ...this.infoOf(ws), away: envelope.away } satisfies SocketInfo);
     }
   }
 
@@ -260,6 +271,11 @@ export class Room extends DurableObject<Env> {
     }
     if (this.turn()) return this.ctx.storage.setAlarm(Date.now() + TURN_CHECK_MS);
     return this.ctx.storage.deleteAlarm();
+  }
+
+  /** Another device may take the client seat: the host left it open (never by default) and nobody is sitting there now. */
+  private seatFree(): boolean {
+    return this.ctx.storage.kv.get<boolean>('seatOpen') === true && this.sockets('client').every((ws) => this.infoOf(ws).away);
   }
 
   private bothHere(): boolean {

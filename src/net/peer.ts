@@ -33,6 +33,11 @@ const GATHER_CAP_MS = 3000;
 const ICE_GRACE_MS = 6000; // 'disconnected' often recovers by itself
 const PING_MS = 25_000;
 const SILENCE_MS = 60_000;
+// While the relay carries the game nothing else tells a sleeping phone or a dead network: both sides say that they are there.
+const BEAT_MS = 5_000;
+const QUIET_MS = 12_000;
+/** A table nobody has touched for this long goes without beats, so that its room at the relay can sleep. */
+const IDLE_MS = 10 * 60_000;
 const RETRY_MAX_MS = 15_000;
 const RELAY_REPLACED = 4000; // close codes set by relay/src/index.ts
 const RELAY_EXPIRED = 4001;
@@ -46,6 +51,8 @@ export interface PeerLink {
   /** Both return an unsubscribe function. */
   onMessage(handler: (msg: WireMessage) => void): () => void;
   onStatus(handler: (status: LinkStatus, detail: string | null) => void): () => void;
+  /** Relay hosts only: whether another device may take the client seat while nobody is there. Kept across reconnects. */
+  seatOpen?(open: boolean): void;
   close(): void;
 }
 
@@ -79,6 +86,8 @@ interface LinkCore {
   /** Uses this channel from now on; events of earlier channels are ignored. */
   attach(channel: RTCDataChannel, onChange: () => void): void;
   channelOpen(): boolean;
+  /** Forgets the channel of a connection that is closed: WebKit still calls it open for a while. */
+  detach(): void;
   /** Delivers a message that arrived some other way (relay game frames). */
   receive(data: unknown): void;
 }
@@ -147,6 +156,7 @@ function createCore(teardown: () => void, log: (line: string) => void, fallbackS
       onChange(); // a channel announced by the other side may already be open
     },
     channelOpen: () => channel?.readyState === 'open',
+    detach: () => void (channel = null),
     receive,
   };
 }
@@ -300,7 +310,9 @@ type Signal =
   | { kind: 'answer'; pc: string; n: number; sdp: string }
   | { kind: 'ice'; pc: string; candidate: RTCIceCandidateInit }
   | { kind: 'fallback' }
-  | { kind: 'fallback-ack' };
+  | { kind: 'fallback-ack' }
+  /** Every BEAT_MS while the relay carries the game, and in answer to one. Older builds neither send it nor mind it. */
+  | { kind: 'beat' };
 
 interface RelayMessage {
   t?: string;
@@ -338,7 +350,20 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
   let frames = false;
   /** Host: the client confirmed frames since it last (re)joined. */
   let framesAcked = false;
+  let beatTimer: ReturnType<typeof setInterval> | undefined;
+  /** The other side sends beats too, so its silence says something (an older build sends none). */
+  let beats = false;
+  let beatSentAt = 0;
+  let quietTimer: ReturnType<typeof setTimeout> | undefined;
+  /** When the last game message went through the relay, in either direction. */
+  let playedAt = 0;
+  /** It has not been heard for QUIET_MS, although the relay says that it is there. */
+  let quiet = false;
+  /** When the first ping went out that the relay has not answered yet. */
+  let pingAt: number | null = null;
   // Host only.
+  /** What the app last said about the client seat; null leaves the relay's default (closed). */
+  let seat: boolean | null = null;
   let attemptTimer: ReturnType<typeof setTimeout> | undefined;
   let turnAsked = false;
   /** Between the TURN request and the relay's answer. */
@@ -350,14 +375,22 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
   connect(); // throws on a malformed relay URL, before anything needs cleaning up
   const pingTimer = setInterval(keepAlive, PING_MS);
   window.addEventListener('online', reconnectNow);
+  if (role === 'client') document.addEventListener('visibilitychange', sendAway);
   refresh();
-  return core.link;
+  if (role === 'client') return core.link;
+  return Object.assign(core.link, {
+    seatOpen(open: boolean) {
+      if (open === seat) return;
+      seat = open;
+      sendSeat();
+    },
+  });
 
   function refresh() {
     const state = pc?.connectionState;
     const direct = core.channelOpen() && state !== 'disconnected' && state !== 'failed';
     if (direct) endAttempt(); // only a usable data channel ends an attempt, not a connected transport alone
-    if (direct || (frames && socketOpen && peerPresent && (role === 'client' || framesAcked))) {
+    if (direct || (frames && socketOpen && peerPresent && !quiet && (role === 'client' || framesAcked))) {
       everConnected = true;
       core.setStatus('connected');
     } else if (fatal) {
@@ -382,11 +415,15 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
       socketOpen = true;
       attempts = 0;
       lastHeard = Date.now();
+      pingAt = null;
       log('joined the room');
+      if (role === 'host') sendSeat();
+      else if (document.hidden) sendAway();
       refresh();
     };
     ws.onmessage = (event) => {
       lastHeard = Date.now();
+      pingAt = null;
       onRelayMessage(event.data);
     };
     ws.onclose = (event) => dropSocket(event.code);
@@ -404,7 +441,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     if (code === RELAY_REPLACED) {
       fatal = 'Opened elsewhere';
     } else if (code === RELAY_TAKEN) {
-      fatal = role === 'host' ? 'Room taken by another device' : 'Seat taken by another device';
+      fatal = role === 'host' ? 'Room taken by another device' : 'Game is full';
     } else if (code === RELAY_EXPIRED && !everConnected) {
       fatal = 'Room expired';
     } else {
@@ -419,6 +456,44 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     // A socket can die without a close event (sleeping phone, NAT timeout); the relay answers 'ping' with 'pong'.
     if (Date.now() - lastHeard > SILENCE_MS) dropSocket(1006);
     else socket!.send('ping');
+  }
+
+  /** The relay carries the game from here on, or no longer. */
+  function carry(on: boolean) {
+    frames = on;
+    clearInterval(beatTimer);
+    if (on) beatTimer = setInterval(beat, BEAT_MS);
+    playedAt = Date.now();
+    pingAt = null;
+    heard(false);
+  }
+
+  /** The other side was heard just now, or (false) nothing has to come from it yet. QUIET_MS after the last time it counts as away. */
+  function heard(now: boolean) {
+    beats = now;
+    quiet = false;
+    clearTimeout(quietTimer);
+    if (!now) return;
+    quietTimer = setTimeout(() => {
+      quiet = true;
+      refresh();
+    }, QUIET_MS);
+  }
+
+  function beat() {
+    if (!socketOpen) return;
+    const now = Date.now();
+    if (pingAt !== null && now - pingAt > QUIET_MS) return dropSocket(1006);
+    pingAt ??= now;
+    socket!.send('ping');
+    if (!peerPresent) return;
+    if (quiet || now - playedAt <= IDLE_MS) sendBeat();
+    else if (beats) heard(true); // the other side falls silent just the same; once the game goes on, silence counts again
+  }
+
+  function sendBeat() {
+    beatSentAt = Date.now();
+    sendSignal({ kind: 'beat' });
   }
 
   function reconnectNow() {
@@ -436,10 +511,24 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     } catch {
       return;
     }
+    const beating = msg?.t === 'signal' && (msg.data as Signal | null)?.kind === 'beat';
+    if (frames && (beating || (beats && (msg?.t === 'game' || msg?.t === 'signal')))) {
+      const back = quiet;
+      heard(true);
+      if (back) refresh();
+    }
+    if (beating) {
+      // A hidden tab's timers may run only once a minute, but messages still arrive: it answers those. (Every one of them, though
+      // they come a little sooner or later than BEAT_MS apart.)
+      if (frames && Date.now() - beatSentAt >= BEAT_MS - 1000) sendBeat();
+      return;
+    }
     if (msg?.t === 'game') {
+      playedAt = Date.now();
       core.receive(msg.data);
     } else if (msg?.t === 'peer') {
       peerPresent = msg.present === true;
+      heard(role === 'client' && beats && peerPresent); // I am back: a host that fell asleep meanwhile still has to be heard
       if (!peerPresent) framesAcked = false; // a returning client confirms frames again
       log(`opponent ${peerPresent ? 'present' : 'absent'}`);
       if (peerPresent && role === 'client') sendHello();
@@ -463,6 +552,19 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     if (socketOpen) socket!.send(JSON.stringify(msg));
   }
 
+  /** Older relays ignore this message: the seat then stays with the first device. */
+  function sendSeat() {
+    if (seat !== null) sendRelay({ t: 'seat', open: seat });
+  }
+
+  /**
+   * Client: in the background this page offers its seat (the relay hands it on only while the host keeps the seat open), so a
+   * player who leaves the browser for the installed app can sit down there; iOS keeps the browser page's socket connected.
+   */
+  function sendAway() {
+    sendRelay({ t: 'away', away: document.hidden });
+  }
+
   function sendSignal(data: Signal) {
     sendRelay({ t: 'signal', data });
   }
@@ -471,6 +573,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
   function sendFrame(data: string): boolean {
     if (!frames || !socketOpen || !peerPresent || (role === 'host' && !framesAcked)) return false;
     socket!.send(JSON.stringify({ t: 'game', data }));
+    playedAt = Date.now();
     return true;
   }
 
@@ -523,6 +626,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
 
   function closePc() {
     clearTimeout(iceTimer);
+    core.detach();
     pc?.close();
     pc = null;
     pcId = null;
@@ -594,7 +698,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     }
     endAttempt();
     awaitingTurn = false;
-    frames = true;
+    carry(true);
     closePc();
     log('carrying the game over the relay');
     sendSignal({ kind: 'fallback' });
@@ -622,6 +726,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     if (signal.kind === 'fallback-ack') {
       if (frames && !framesAcked) {
         framesAcked = true;
+        sendBeat(); // from here on the other side notices when I fall silent
         refresh();
       }
       return;
@@ -670,12 +775,13 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     if (signal.kind === 'fallback') {
       // The ack goes first, so the host is ready for frames before the app's hello arrives as one.
       sendSignal({ kind: 'fallback-ack' });
+      sendBeat();
       if (frames) return;
       // Through 'reconnecting', even if the old channel still looked open: the app then forgets an intent that may have
       // gone out on it, and says hello again once the link is up on frames.
       closePc();
       core.setStatus('reconnecting', 'Switching to the relay');
-      frames = true;
+      carry(true);
       log('carrying the game over the relay');
       refresh();
     } else if (signal.kind === 'offer') {
@@ -683,7 +789,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
         // An ICE restart of a connection this page never had (it was reloaded): ask for a fresh one instead.
         if (signal.restart) return sendHello();
         // A fresh offer: the host (reloaded) tries a direct link again.
-        frames = false;
+        carry(false);
         const next = newPc(signal.pc);
         next.ondatachannel = (event) => {
           if (pc === next) core.attach(event.channel, refresh);
@@ -703,9 +809,12 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
   function teardown() {
     closed = true;
     clearInterval(pingTimer);
+    clearInterval(beatTimer);
+    clearTimeout(quietTimer);
     clearTimeout(retryTimer);
     endAttempt();
     window.removeEventListener('online', reconnectNow);
+    document.removeEventListener('visibilitychange', sendAway);
     if (socket) {
       socket.onopen = socket.onmessage = socket.onclose = null;
       socket.close(1000);

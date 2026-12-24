@@ -30,12 +30,7 @@ export function checkStuck(state: GameState, ruVariant: RuVariant): Promise<Scan
 
 function run(request: ScanRequest): Promise<ScanResult> {
   const scanner = getWorker();
-  if (!scanner) {
-    return import('../workers/scan').then(
-      ({ scan }) => scan(request),
-      () => 'unavailable'
-    );
-  }
+  if (!scanner) return Promise.resolve('unavailable'); // never on this thread: it takes too long
   return new Promise((resolve) => {
     // Only the newest request matters; an older one is answered now and its late reply ignored.
     pending?.resolve('unavailable');

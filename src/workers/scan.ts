@@ -1,4 +1,4 @@
-// The endgame scan shared by the worker and the in-thread fallback in app/endgame.ts.
+// The endgame scan, run by endgame.worker.ts.
 
 import type { DictKey } from '../app/types';
 import { buildTrie, hasAnyMove, type Trie } from '../core/movegen';

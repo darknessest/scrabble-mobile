@@ -1,0 +1,334 @@
+/* Everything around the table (split from style.css, which holds the theme, the shared controls and the game screen): overlays,
+   sheets, stages, the camera, Home, Join and Pair. Loaded right after style.css; motion for these is in lobby.css and sheets.css. */
+
+/* ============================================================
+   OVERLAYS
+   ============================================================ */
+.ov { position: fixed; inset: 0; z-index: 20; }
+.scrim { position: absolute; inset: 0; width: 100%; background: var(--scrim); animation: dim 200ms ease-out; }
+/* Darker toward the centre, where the stage's text sits over the first word on the board (no card). */
+.scrim.heavy { background: radial-gradient(closest-side, rgba(8, 22, 16, 0.93), rgba(8, 22, 16, 0.82)); }
+/* The blank picker: the board under it stays readable, the word being built is on it. */
+.ov.light .scrim { background: rgba(8, 22, 16, 0.35); }
+@keyframes fade { from { opacity: 0; } }
+
+/* paper bottom sheet ("score pad"); a side sheet in landscape. Its text follows the system text size (--fs, set in index.ts). */
+.sheet {
+  --pl: 16px; --pr: 16px; --pt: 6px;
+  position: absolute; left: 0; right: 0; bottom: 0; margin: 0 auto; max-width: 560px; max-height: 88%; overflow: auto; overscroll-behavior: contain;
+  background: var(--paper); color: var(--paper-ink); border-radius: 18px 18px 0 0; padding: 0 var(--pr) calc(18px + var(--sb)) var(--pl);
+  box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.35); font-size: calc(15px * var(--fs, 1)); outline: none;
+}
+/* The header stays while the rest scrolls beneath it; it is also the drag handle. */
+.shead { position: sticky; top: 0; z-index: 1; margin: 0 calc(-1 * var(--pr)) 0 calc(-1 * var(--pl)); padding: var(--pt) var(--pr) 0 var(--pl); background: var(--paper); }
+.shead::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--rule); opacity: 0; }
+.shead.under::after { opacity: 1; }
+@media (min-aspect-ratio: 21/20) {
+  /* Wide enough for seven letters in a row beside a notch. */
+  .sheet { --pl: 18px; --pr: calc(18px + var(--sr)); --pt: calc(12px + var(--st)); left: auto; top: 0; width: min(calc(420px + var(--sr)), 92vw); max-width: none; max-height: none; border-radius: 18px 0 0 18px; }
+  .grab { display: none; }
+}
+.grab { width: 40px; height: 5px; border-radius: 3px; background: #d8cbae; margin: 4px auto 6px; }
+.srow { display: flex; align-items: center; gap: 12px; min-height: 48px; }
+.srow > .ib { margin-left: auto; }
+.hclk { margin-left: auto; font-size: calc(17px * var(--fs, 1)); font-weight: 800; font-variant-numeric: tabular-nums; }
+.hclk + .ib { margin-left: 0; }
+.hclk:empty { display: none; }
+.hclk:empty + .ib { margin-left: auto; }
+.ib.dark { color: var(--paper-ink); background: rgba(42, 29, 16, 0.06); }
+.conn { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 650; }
+.sheet .dot.bad { background: var(--bad); }
+.pad { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 4px 0 12px; font-variant-numeric: tabular-nums; }
+.pad th { font-size: calc(13px * var(--fs, 1)); font-weight: 700; text-align: left; padding: 8px 10px 6px; border-bottom: 2px solid var(--paper-ink); }
+.pn { display: flex; align-items: baseline; gap: 6px; }
+.pn > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn > b { margin-left: auto; font-size: calc(18px * var(--fs, 1)); line-height: 1; }
+/* Games won in this series. */
+.won { display: inline-flex; align-items: center; gap: 2px; color: var(--paper-2); }
+.won .ico { width: 14px; height: 14px; }
+.pad td { padding: 7px 10px; border-bottom: 1px solid var(--rule); font-size: calc(14px * var(--fs, 1)); }
+.pad td b { font-weight: 650; letter-spacing: 0.05em; }
+.pad td span { float: right; margin-left: 6px; color: var(--paper-2); }
+.pad td .ico { display: inline-block; vertical-align: -3px; color: var(--paper-2); }
+.pad td .ico + span { float: none; margin-left: 4px; }
+.pad td:first-child, .pad th:first-child { border-right: 2px solid var(--margin); }
+.pad td.now { background: #fbefc7; }
+.pad .n { width: calc(24px * var(--fs, 1)); padding: 0 6px 0 0; border-right: 0; color: var(--paper-2); font-size: calc(11px * var(--fs, 1)); text-align: right; }
+.pad thead .n { border-bottom: 2px solid var(--paper-ink); }
+/* What the leftover tiles were worth, under a line of their own. */
+.pad .adj > * { border-top: 2px solid var(--paper-ink); border-bottom: 0; }
+.line { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 0 2px; border-top: 1px solid var(--rule); font-weight: 650; text-align: left; }
+.line .ico { color: var(--paper-2); }
+.line.danger, .line.danger .ico { color: var(--bad); }
+.line.upd { border-top: 0; }
+.line.upd .dot { margin: 0 8px 0 auto; }
+.adv { border-top: 1px solid var(--rule); }
+.adv > summary { list-style: none; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 2px; font-weight: 650; color: var(--paper-2); cursor: pointer; }
+.adv > summary::-webkit-details-marker { display: none; }
+.chev { margin-left: auto; transition: transform 0.2s; }
+details[open] > summary .chev { transform: rotate(180deg); }
+.kv { margin: 0 0 6px; padding: 0; font-size: calc(13px * var(--fs, 1)); }
+.kv > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; padding: 10px 2px; border-top: 1px dashed var(--rule); align-items: start; }
+.kv dt { color: var(--paper-2); font-weight: 650; line-height: 32px; }
+.kv dd { margin: 0; display: flex; flex-wrap: wrap; gap: 12px 10px; align-items: center; min-height: 32px; min-width: 0; }
+.kv .muted { color: var(--paper-2); }
+/* Small to look at, 44 px to touch. */
+.mini::after { content: ''; position: absolute; inset: -6px 0; }
+.mini { position: relative; min-height: 32px; padding: 0 10px; border-radius: 8px; background: rgba(42, 29, 16, 0.07); font-size: calc(13px * var(--fs, 1)); font-weight: 700; display: inline-flex; align-items: center; gap: 6px; }
+.mini.gold { background: var(--gold); color: var(--gold-ink); }
+.mini.bad { color: var(--bad); }
+.okc { color: var(--ok); font-weight: 700; }
+.logs { font: calc(11px * var(--fs, 1))/1.45 var(--mono); color: var(--paper-2); background: rgba(42, 29, 16, 0.05); border-radius: 8px; padding: 8px; margin: 0; white-space: pre-wrap; word-break: break-all; max-height: 120px; overflow: auto; width: 100%; }
+.logs:empty { display: none; }
+
+/* blank-letter picker */
+.letters { display: grid; grid-template-columns: repeat(7, minmax(44px, 1fr)); gap: 6px; padding: 4px 0 6px; }
+.lt {
+  aspect-ratio: 1; min-height: 44px; border-radius: 8px; display: grid; place-items: center; font-weight: 800; font-size: 20px; color: var(--tile-ink);
+  background: linear-gradient(var(--tile), var(--tile-2)); box-shadow: inset 0 -3px 0 var(--tile-edge), 0 1px 2px rgba(40, 20, 5, 0.3);
+}
+.letters .lt:active { transform: translateY(1px); }
+.letters .lt:focus-visible { box-shadow: 0 0 0 6px var(--gold-ink); }
+/* The word so far, with the blank's place in gold. */
+.bt { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.bt .lt { width: 28px; min-height: 28px; border-radius: 5px; font-size: 16px; box-shadow: inset 0 -2px 0 var(--tile-edge); }
+.bt .blank { background: linear-gradient(var(--gold-hi), var(--gold)); color: var(--gold-ink); box-shadow: inset 0 -2px 0 var(--gold-edge); }
+
+/* centred overlays drawn straight on the scrim (no card). A stack taller than the screen scrolls inside the stage from its top
+   (safe centring) instead of being clipped at both ends; its rows keep their height, and the game behind never scrolls. */
+.stage {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; justify-content: safe center; gap: 18px;
+  padding: calc(var(--st) + 20px) calc(var(--sr) + 20px) calc(var(--sb) + 20px) calc(var(--sl) + 20px); text-align: center;
+  overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
+}
+.stage > * { flex: none; }
+.stage { outline: none; }
+.crown { width: 56px; height: 56px; color: var(--gold); stroke-width: 1.6; }
+.winner { font-size: 40px; font-weight: 850; line-height: 1; letter-spacing: -0.01em; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.winner.long { font-size: 30px; line-height: 1.15; }
+.stage > .play { min-width: 180px; }
+.gate { display: flex; align-items: center; gap: 26px; }
+.gp { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; font-weight: 700; min-width: 64px; }
+.ava {
+  width: 48px; height: 48px; flex: none; border-radius: 9px; display: grid; place-items: center; font-weight: 800; font-size: 24px; color: var(--tile-ink);
+  background: linear-gradient(var(--tile), var(--tile-2)); box-shadow: inset 0 -3px 0 var(--tile-edge);
+}
+.gp .ok { color: #3dbe74; height: 16px; }
+.ring {
+  width: 96px; height: 96px; border-radius: 50%; display: grid; place-items: center; font-size: 46px; font-weight: 850; font-variant-numeric: tabular-nums;
+  box-shadow: inset 0 0 0 4px rgba(243, 236, 218, 0.15); position: relative;
+}
+.sub { color: var(--ink-2); font-weight: 600; }
+.sub:empty { display: none; }
+/* Short screens (landscape phones): everything a little closer, so the results fit 320 px plus the safe-area insets. The rules chips
+   keep their 44 px touch height; a stack that still overflows scrolls. */
+@media (max-height: 500px) {
+  .stage { gap: 6px; padding-top: calc(var(--st) + 8px); padding-bottom: calc(var(--sb) + 8px); }
+  .stage .crown { width: 32px; height: 32px; }
+  .stage .winner { font-size: 28px; }
+  .stage .sub { font-size: 13px; }
+  .stage .play, .stage .ghostbtn { height: 44px; }
+}
+
+/* camera */
+/* Deep felt, not black, until the picture is there: a refused camera is no black flash (Safari also tints its bars with this). */
+.cam { background: var(--felt-deep); }
+.cam video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.cam .frame, .cam .spin, .cam .okmark { position: absolute; inset: 0; margin: auto; }
+.cam .frame { width: min(70vw, 70vh, 320px); aspect-ratio: 1; border-radius: 24px; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.45), inset 0 0 0 3px var(--gold); transition: scale 160ms var(--ease-out); }
+/* The permission question, the camera starting: only the spinner. A hit: the frame closes in on the code and a check pops in it. */
+.cam.wait .frame, .cam:not(.wait) .spin, .cam:not(.hit) .okmark { display: none; }
+.cam.hit .frame { scale: 0.94; }
+.cam.hit .okmark { animation: okpop 200ms var(--ease-out) both; }
+.cam-x { position: absolute; top: calc(var(--st) + 10px); right: calc(var(--sr) + 10px); background: rgba(0, 0, 0, 0.5); }
+/* Found: a gold disc with a check, over the camera and over the host's QR. */
+.okmark { width: 72px; height: 72px; border-radius: 50%; display: grid; place-items: center; background: var(--gold); color: var(--gold-ink); box-shadow: inset 0 -4px 0 var(--gold-edge), 0 6px 16px rgba(0, 0, 0, 0.35); }
+.okmark .ico { width: 40px; height: 40px; stroke-width: 2.6; }
+
+/* ============================================================
+   HOME / PAIR / JOIN
+   ============================================================ */
+/* .col centres itself with auto margins, so content taller than the screen scrolls instead of being clipped at the top. */
+.flow { display: flex; flex-direction: column; align-items: center; overflow: auto; padding: calc(var(--st) + 60px) calc(var(--sr) + 16px) calc(var(--sb) + 16px) calc(var(--sl) + 16px); }
+.flow > .col { width: 100%; max-width: 460px; display: flex; flex-direction: column; gap: 20px; margin: auto 0; }
+.corner { position: absolute; top: calc(var(--st) + 8px); right: calc(var(--sr) + 10px); }
+.back { position: absolute; top: calc(var(--st) + 8px); left: calc(var(--sl) + 10px); }
+/* Home's words follow the system text size, like the sheets'. */
+.home, .home .rc { font-size: calc(15px * var(--fs, 1)); }
+.resumes { display: grid; gap: 10px; }
+.resume { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 60px; padding: 8px 6px 8px 8px; border-radius: 16px; background: rgba(243, 236, 218, 0.08); }
+.resume .go { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; text-align: left; min-height: 44px; }
+.resume .go > span:last-child { min-width: 0; }
+.resume .gb { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--gold); color: var(--gold-ink); flex: none; }
+.resume b { display: block; font-size: calc(16px * var(--fs, 1)); }
+.resume small { display: block; color: #c6d9cd; font-size: calc(13px * var(--fs, 1)); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Asking before a saved game goes: the x widens to a paper pill, a mode tile turns gold. The 2 px line runs down the 3 s it waits. */
+.resume .rm.armed { width: auto; padding: 0 14px; border-radius: 22px; background: var(--paper); color: var(--bad); font-weight: 800; transform-origin: right center; animation: rmIn 160ms var(--ease-out); }
+@keyframes rmIn { from { scale: 0.5; opacity: 0; } }
+.rm.armed::after, .mode.armed::after, .bigbtn.armed::after {
+  content: ''; position: absolute; left: 24%; right: 24%; bottom: 7px; height: 2px; border-radius: 1px; background: currentColor; opacity: 0.5;
+  animation: askTimer 3s linear forwards;
+}
+@keyframes askTimer { to { scale: 0 1; } }
+.who { display: flex; align-items: center; gap: 12px; }
+.who input {
+  flex: 1; min-width: 0; height: 48px; background: none; border: 0; border-bottom: 2px solid rgba(243, 236, 218, 0.3); border-radius: 0;
+  font-size: calc(22px * var(--fs, 1)); font-weight: 750; padding: 0 2px; outline: none; text-overflow: ellipsis; -webkit-user-select: text; user-select: text;
+}
+.who input:focus { border-bottom-color: var(--gold); }
+.who input::placeholder { color: rgba(185, 207, 194, 0.8); }
+.langwrap { position: relative; }
+.lang { display: flex; gap: 6px; }
+.lang button { width: 48px; height: 48px; border-radius: 9px; font-weight: 800; font-size: calc(15px * var(--fs, 1)); color: var(--ink-2); box-shadow: inset 0 0 0 1.5px rgba(243, 236, 218, 0.28); }
+.lang button[aria-pressed='true'] { color: var(--tile-ink); background: linear-gradient(var(--tile), var(--tile-2)); box-shadow: inset 0 -3px 0 var(--tile-edge); }
+.lang button.derr { box-shadow: 0 0 0 2px #e0675c; }
+.lang button.derr[aria-pressed='true'] { box-shadow: inset 0 -3px 0 var(--tile-edge), 0 0 0 2px #e0675c; }
+.progress { position: absolute; left: 0; right: 0; bottom: -8px; height: 3px; border-radius: 2px; background: rgba(243, 236, 218, 0.15); overflow: hidden; }
+.progress .bar { display: block; height: 100%; width: 0; background: var(--gold); transition: width 0.2s; }
+/* Three tiles on the rack's own ledge. */
+.modes { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding-bottom: 14px; }
+.modes::after {
+  content: ''; position: absolute; left: -8px; right: -8px; bottom: 0; height: 24px; border-radius: 7px;
+  background: linear-gradient(var(--wood), var(--wood-2)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 4px 10px rgba(0, 0, 0, 0.3);
+}
+.mode {
+  position: relative; z-index: 1; min-width: 0; aspect-ratio: 1/1.05; max-height: 150px; border-radius: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  background: linear-gradient(var(--tile), var(--tile-2)); color: var(--tile-ink); font-weight: 800; font-size: min(calc(16px * var(--fs, 1)), max(16px, 4.6vw)); white-space: nowrap; /* 'New game?' has to fit */
+  box-shadow: inset 0 -5px 0 var(--tile-edge), 0 6px 14px rgba(0, 0, 0, 0.3);
+}
+.mode .ico { width: 34px; height: 34px; stroke-width: 1.8; }
+.mode.armed { background: linear-gradient(var(--gold-hi), var(--gold)); color: var(--gold-ink); box-shadow: inset 0 -5px 0 var(--gold-edge), 0 6px 14px rgba(0, 0, 0, 0.3); }
+.mode.armed::after { top: calc(50% + 38px); bottom: auto; }
+.scored .mode.armed::after { top: calc(50% + 31px); }
+/* The best solo score under Solo's label. All three tiles make room for it, so their labels stay on one line. */
+.modes.scored .mode { padding-bottom: 20px; }
+.mode .best { position: absolute; left: 0; right: 0; top: calc(50% + 25px + 6px * (var(--fs, 1) - 1)); display: flex; align-items: center; justify-content: center; gap: 3px; color: var(--paper-2); font-size: calc(13px * var(--fs, 1)); line-height: 1.23; font-weight: 700; font-variant-numeric: tabular-nums; }
+.mode .best .ico { width: 14px; height: 14px; stroke-width: 2; }
+.mode.armed .best { visibility: hidden; }
+.seg { display: inline-flex; padding: 3px; border-radius: 12px; background: rgba(0, 0, 0, 0.22); gap: 2px; }
+/* The control is 44 px high, and all of it takes the tap. */
+.seg button::before { content: ''; position: absolute; inset: -3px -1px; }
+.seg button { position: relative; min-width: 44px; height: 38px; padding: 0 12px; border-radius: 9px; font-weight: 700; color: var(--ink-2); display: inline-flex; align-items: center; gap: 6px; }
+.seg button[aria-pressed='true'] { background: var(--ink); color: var(--tile-ink); }
+.seg button:disabled { opacity: 0.4; }
+
+.pair .col { align-items: center; gap: 18px; }
+.qr { position: relative; width: min(100%, 58vh, 420px); aspect-ratio: 1; background: #fff; border-radius: 18px; padding: 3%; box-shadow: 0 10px 26px rgba(0, 0, 0, 0.3); display: grid; place-items: center; }
+.pair.lan .qr { width: min(100%, 40vh, 420px); }
+.qr img { width: 100%; height: 100%; image-rendering: pixelated; transition: opacity 160ms; }
+.qr .spin { border-color: rgba(42, 29, 16, 0.12); border-top-color: var(--gold-edge); }
+.qr .okmark { position: absolute; inset: 0; margin: auto; }
+.qr.found img { opacity: 0.25; }
+.qr, .code { transition: opacity 160ms; }
+.dimmed .qr, .dimmed .code { opacity: 0.4; }
+.side { display: flex; flex-direction: column; align-items: center; gap: 18px; width: 100%; min-width: 0; }
+.code { display: flex; gap: 8px; align-items: center; }
+.code .tiles { display: flex; gap: 4px; align-items: center; }
+.code .lt { width: clamp(30px, 8.6vw, 40px); min-height: 46px; aspect-ratio: auto; font-size: 22px; font-family: var(--mono); }
+.dash { position: relative; width: 12px; height: 3px; flex: none; border-radius: 2px; background: var(--ink-2); }
+.code .dash .ico { position: absolute; left: -2px; top: -7px; width: 16px; height: 16px; stroke-width: 3; color: var(--gold-hi); display: none; }
+.code .copied .dash { background: none; }
+.code .copied .dash .ico { display: block; }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 14px; border-radius: 22px; background: var(--gold); color: var(--gold-ink); font-weight: 800; font-size: 16px; box-shadow: inset 0 -3px 0 var(--gold-edge); }
+.pill .ico { width: 18px; height: 18px; }
+.waiting { display: flex; align-items: center; gap: 8px; min-height: 20px; color: var(--ink-2); font-weight: 650; text-align: center; }
+/* A step that is about to come holds its place, so nothing moves when it does. */
+.side .later { visibility: hidden; }
+.side .ghostbtn:not(.later) { animation: fade 160ms ease-out; }
+.acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; }
+.bigbtn + .ghostbtn { height: 56px; border-radius: 16px; }
+/* Same Wi-Fi: my phone in gold, theirs, and the way the next code goes. */
+.phones { display: inline-flex; align-items: center; gap: 6px; height: 44px; color: var(--ink-2); }
+.lan .code { margin-bottom: -10px; }
+.phones .ico { width: 28px; height: 28px; }
+.phones .mine { color: var(--gold); }
+.phones .way { width: 32px; }
+.phones .way .ico { width: 22px; height: 22px; color: var(--ink); }
+.phones.mirror .way { scale: -1 1; }
+.take { display: flex; align-items: center; gap: 10px; }
+.take .ib { width: 56px; height: 56px; border-radius: 16px; }
+.bigbtn { position: relative; display: inline-flex; height: 56px; padding: 0 26px; border-radius: 16px; align-items: center; justify-content: center; gap: 10px; background: var(--gold); color: var(--gold-ink); font-weight: 800; font-size: 17px; box-shadow: inset 0 -3px 0 var(--gold-edge); }
+.scanbig {
+  width: min(70vw, 240px); aspect-ratio: 1; flex: none; border-radius: 28px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  background: linear-gradient(var(--tile), var(--tile-2)); color: var(--tile-ink); font-weight: 800; font-size: 20px; box-shadow: inset 0 -6px 0 var(--tile-edge), 0 10px 24px rgba(0, 0, 0, 0.3);
+}
+.scanbig .ico { width: 64px; height: 64px; stroke-width: 1.6; }
+.or { color: var(--ink-2); font-size: 13px; font-weight: 650; display: flex; align-items: center; gap: 12px; width: 100%; }
+.or::before, .or::after { content: ''; flex: 1; height: 1px; background: rgba(243, 236, 218, 0.18); }
+
+/* room code field (codefield.ts): the input, its text invisible, lies over six wells in which the characters land as tiles */
+.typed { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.typed .err { min-height: 20px; }
+.cfrow { display: flex; align-items: center; gap: 8px; }
+.cf { position: relative; --w: clamp(36px, 11vw, 46px); }
+.cf input {
+  position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; margin: 0; padding: 0 8px; border: 0; border-radius: 9px; outline: none; background: none;
+  color: transparent; caret-color: transparent; font: 16px var(--mono); -webkit-appearance: none; appearance: none; -webkit-user-select: text; user-select: text;
+}
+.cf input::selection { background: transparent; }
+.wells { display: flex; align-items: center; gap: 4px; }
+.wells.shake { animation: tShake 280ms linear; }
+.cf .w { position: relative; width: var(--w); height: 52px; border-radius: 9px; background: rgba(0, 0, 0, 0.16); box-shadow: inset 0 0 0 1.5px rgba(243, 236, 218, 0.28), inset 0 2px 5px rgba(0, 0, 0, 0.35); }
+.cf .lt { width: 100%; height: 100%; min-height: 0; aspect-ratio: auto; border-radius: 9px; font: 800 24px var(--mono); }
+.cf .dash { width: 10px; }
+.cf input:focus ~ .wells .at::after { content: ''; position: absolute; inset: 0; border-radius: 9px; box-shadow: 0 0 0 2.5px var(--gold); }
+
+.codein { display: flex; gap: 10px; width: 100%; max-width: 340px; }
+.codein input {
+  flex: 1; min-width: 0; height: 56px; border-radius: 14px; border: 0; background: rgba(0, 0, 0, 0.22); padding: 0 16px; font: 800 24px var(--mono);
+  letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink); outline: none; -webkit-user-select: text; user-select: text;
+}
+.codein input::placeholder { color: rgba(185, 207, 194, 0.8); }
+.codein input:focus { box-shadow: inset 0 0 0 2px var(--gold); }
+.codein .ib { width: 56px; height: 56px; background: var(--gold); color: var(--gold-ink); border-radius: 14px; }
+.codein.small input { height: 48px; font-size: 16px; letter-spacing: 0.04em; text-transform: none; }
+.codein.small .ib { width: 48px; height: 48px; }
+
+/* landscape: two saved games side by side; the pairing QR on the left, the rest beside it */
+@media (min-aspect-ratio: 21/20) {
+  .home > .col { max-width: 560px; }
+  .resumes.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .two .resume { gap: 4px; }
+  .two .resume .go { gap: 10px; }
+  .mode { aspect-ratio: auto; height: 150px; }
+  /* The side keeps its width whatever it says, so the QR stays put; where that leaves little, the QR gives way to the code. */
+  .flow > .qrcol { --side: 250px; max-width: 880px; flex-direction: row; justify-content: center; gap: clamp(28px, 4.5vw, 40px); }
+  .qrcol .qr, .pair.lan .qr { flex: none; width: min(calc(var(--vh) - 96px), 420px, calc(100vw - var(--sl) - var(--sr) - 60px - var(--side))); }
+  .side { flex: 0 1 376px; }
+  .code { flex-wrap: wrap; justify-content: center; gap: 12px 8px; }
+  .code .lt { width: clamp(30px, 4vw, 38px); }
+}
+/* short portrait (a folded phone in the browser): the pairing steps move closer together */
+@media (max-aspect-ratio: 21/20) and (max-height: 600px) {
+  .pair .col, .side { gap: 12px; }
+}
+/* A failed invite has a Retry to show as well: its QR, no use now, gives it the room. */
+@media (max-aspect-ratio: 21/20) and (max-height: 700px) {
+  .pair:not(.lan):has(.side > .acts:not([hidden])) .qr { width: min(100%, 48vh); }
+}
+/* short landscape: everything fits between the edges; Join puts the code beside the camera */
+@media (min-aspect-ratio: 21/20) and (max-height: 500px) {
+  .flow { padding-top: calc(var(--st) + 12px); padding-bottom: calc(var(--sb) + 12px); }
+  .pair:not(.join) { padding-top: calc(var(--st) + 48px); } /* the QR stays clear of the back arrow */
+  .flow > .col { gap: 14px; }
+  .mode { height: 104px; }
+  .join > .col { max-width: none; flex-direction: row; justify-content: center; gap: 24px; }
+  .join .scanbig { width: 160px; font-size: 18px; }
+  .join .or { width: auto; align-self: stretch; flex-direction: column; }
+  .join .or::before, .join .or::after { width: 1px; height: auto; }
+  .join .typed { padding-top: 32px; } /* the error line's height, so the code stays level with the camera tile */
+  .join .cf { --w: clamp(36px, calc((100vw - var(--sl) - var(--sr) - 350px) / 6), 46px); }
+}
+
+@media (hover: hover) {
+  .ib.dark:hover { background: rgba(42, 29, 16, 0.12); }
+  .mode:hover, .scanbig:hover { filter: brightness(1.04); }
+  .mini:hover { background: rgba(42, 29, 16, 0.12); }
+  .mini.gold:hover { background: var(--gold-hi); }
+  .letters .lt:hover { filter: brightness(1.05); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* A static line instead of a running one. */
+  .rm.armed::after, .mode.armed::after, .bigbtn.armed::after { animation: none !important; }
+}

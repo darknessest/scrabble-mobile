@@ -1,4 +1,4 @@
-/* Tiles in motion (docs/design/ux-polish.md section 2). Durations mirror T.dur in src/ui/motion.ts; staggers come from the
+/* Tiles in motion (docs/design/ux-polish.md section 3). Durations mirror T.dur in src/ui/motion.ts; staggers come from the
    --stg-* custom properties that board.ts and rack.ts set from T.stagger, times each tile's --i.
    Only translate, scale and opacity move (the individual properties), so the transforms of .rt.sel, .rt.x, .tile.pend and the
    floating tile keep working. Every class here is one-shot: motion.once() removes it on animationend or a fallback timer. */
@@ -11,12 +11,22 @@
   box-shadow: inset 0 -3px 0 var(--tile-edge), 0 6px 9px rgba(40, 20, 5, 0.42);
 }
 
-/* Deal and refill: new tiles rise from behind the ledge with a small overshoot. */
+/* Deal and refill: new tiles are set down on the ledge from just above it, with a small overshoot. */
 .rt.rise { animation: rtRise 200ms var(--spring) calc(var(--rise0, 0ms) + var(--i, 0) * var(--stg-deal, 45ms)) backwards; }
 @keyframes rtRise {
-  from { translate: 0 70%; opacity: 0; }
-  60% { opacity: 1; }
+  from { translate: 0 -16px; scale: 1.06; opacity: 0; }
+  45% { opacity: 1; }
 }
+
+/* It is my turn (two players): the lip grows out of the middle of the ledge and the tiles hop in order. */
+.rack.grow::before { animation: lipGrow 320ms var(--ease-out); }
+@keyframes lipGrow { from { scale: 0 1; } }
+.rt.hop { animation: rtHop 260ms var(--ease-out) calc(var(--i, 0) * var(--stg-hop, 30ms)); }
+@keyframes rtHop { 50% { translate: 0 -6px; } }
+
+/* My exchange: copies of the picked tiles sink (rack.ts) and are cut off at the ledge's top edge, so they go behind it. */
+.sink { position: absolute; overflow: hidden; }
+.sink .rt { position: absolute; }
 
 /* ---- board ---- */
 
@@ -32,8 +42,8 @@
 .tile.reveal { animation: tReveal 180ms var(--ease-out) calc(var(--i, 0) * var(--stg-reveal, 60ms)) backwards; }
 @keyframes tReveal { from { scale: 1.2; opacity: var(--o0, 0); } }
 
-/* Invalid Play: the pending tiles shake, three decaying swings. */
-.tile.shake { animation: tShake 280ms linear; }
+/* Invalid Play: the pending tiles shake, three decaying swings. So does the typing cursor's arrow at a letter I do not hold. */
+.tile.shake, .tip.shake { animation: tShake 280ms linear; }
 @keyframes tShake {
   14% { translate: -3px 0; }
   28% { translate: 3px 0; }
@@ -41,6 +51,14 @@
   57% { translate: 2px 0; }
   71% { translate: -1px 0; }
   86% { translate: 1px 0; }
+}
+
+/* The first game's hint: the start square answers the tile that leans toward it with one gold ring. */
+.c.hint { z-index: 1; }
+.c.hint::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: 0 0 0 max(3px, 0.7cqw) var(--gold), 0 0 0 max(4px, 1cqw) var(--gold-ink); pointer-events: none; animation: hintRing 1020ms ease-in-out both; }
+@keyframes hintRing {
+  0%, 100% { opacity: 0; scale: 1.5; }
+  40%, 60% { opacity: 1; scale: 1; }
 }
 
 /* Bingo: a soft light passes across the seven tiles once they have settled. */
@@ -63,20 +81,14 @@
   60% { scale: 1.08; opacity: 1; }
 }
 
-/* '+N' gain chip: pops where the live badge sat on the word's last tile, holds, then rises and fades (about 800 ms). */
-.gain {
-  position: absolute; z-index: 5; left: 72%; top: 62%; padding: 0.35cqw 1cqw; border-radius: 99px;
-  background: var(--felt-deep); color: var(--gold-hi); font-size: max(10px, 2.5cqw); font-weight: 800; line-height: 1.2;
-  letter-spacing: 0; white-space: nowrap; font-variant-numeric: tabular-nums; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
-  pointer-events: none; transform-origin: 30% 50%;
-  animation: tGain 800ms var(--ease-out) var(--gd, 0ms) both;
-}
+/* '+N' gain chip: pops where the live badge sat (style.css places both), holds, then rises and fades (about 800 ms). */
+.gain { z-index: 5; background: var(--felt-deep); color: var(--gold-hi); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35); animation: tGain 800ms var(--ease-out) var(--gd, 0ms) both; }
 .gain.bingo { background: var(--gold); color: var(--gold-ink); }
 @keyframes tGain {
   from { scale: 0.6; opacity: 0; }
-  15% { scale: 1; opacity: 1; translate: 0 0; }
-  60% { opacity: 1; translate: 0 0; }
-  to { opacity: 0; translate: 0 calc(-1 * max(10px, 2.4cqw)); }
+  15% { scale: 1; opacity: 1; translate: var(--ax) var(--ay); }
+  60% { opacity: 1; translate: var(--ax) var(--ay); }
+  to { opacity: 0; translate: var(--ax) calc(var(--ay) - max(10px, 2.4cqw)); }
 }
 
 /* Score flight (the Menu's switch, on by default): the chip pops the same way and stays; flight.ts then lifts a copy of it into
@@ -86,13 +98,16 @@
 /* The layer spans the viewport above the board and the plaques (below sheets and the dragged tile) and never takes a pointer.
    The copy is sized in px from the chip (its cqw sizes mean nothing out here) and animated by WAAPI from its centre. */
 .flights { position: fixed; inset: 0; z-index: 10; overflow: hidden; pointer-events: none; }
-.flights > .gain { left: 0; top: 0; display: grid; place-items: center; padding: 0; transform-origin: 50% 50%; animation: none !important; }
+.flights > .gain { left: 0; top: 0; right: auto; bottom: auto; translate: none; display: grid; place-items: center; padding: 0; transform-origin: 50% 50%; animation: none !important; }
 
 /* Reduced motion (on top of the global 1 ms rule in style.css): tiles that appear fade in over 120 ms with no stagger, and the
    gain chip stays put for a moment, then fades. The fades keep the keyframe names (redefined here; the later @keyframes wins),
    because motion.once() waits for that named animation to end and would otherwise fall back to its timer. */
 @media (prefers-reduced-motion: reduce) {
   .rt:not(.well):not(.sel):not(.x):active { transform: none; filter: brightness(0.94); }
+  /* A refusal is said by a blink instead of a shake. */
+  .tile.shake, .tip.shake, .wells.shake { animation-duration: 280ms !important; }
+  @keyframes tShake { 50% { opacity: 0.3; } }
   .rt.rise, .tile.land, .tile.reveal { animation-duration: 120ms !important; animation-timing-function: ease-out !important; }
   @keyframes rtRise { from { opacity: 0; } }
   @keyframes tLand { from { opacity: 0; } }

@@ -1,6 +1,8 @@
 // Motion helpers shared by the views. Durations come from T, so sound (fx) can schedule clacks on the same grid.
 // Everything here animates transform/opacity only and degrades to "show the end state" when WAAPI or motion is unavailable.
 
+import { num } from './format';
+
 export const T = {
   fast: 120,
   med: 200,
@@ -9,15 +11,16 @@ export const T = {
    * Delay between consecutive tiles of one beat (ms). The CSS reads these as --stg-* custom properties set from here.
    * flight: between the score flights of several moves arriving in one render, so each reads as its own.
    */
-  stagger: { stamp: 35, reveal: 60, deal: 45, recall: 25, sheen: 40, flight: 160 },
+  stagger: { stamp: 35, reveal: 60, deal: 45, recall: 25, hop: 30, sheen: 40, flight: 160 },
   /**
    * Per-moment durations (ms), mirrored by the keyframes in tiles.css. chip: the '+N' chip's in-place rise and fade. The score
    * flight (flight.ts): the chip pops (pop, the CSS reads it as --chip-pop), holds still to be read (hold), then flies to the
-   * plaque (flight) and dissolves over the last `fade` of it; the plaque counts up as it lands.
+   * plaque (flight) and dissolves over the last `fade` of it; the plaque counts up as it lands. sink: a swapped tile goes behind
+   * the ledge. lean, rest: the first game's hint leans out, rests, and goes back.
    */
   dur: {
-    land: 130, stamp: 150, reveal: 180, rise: 200, flip: 220, recall: 200, drop: 140, back: 180, shake: 280, sheen: 500, chip: 800,
-    pop: 120, hold: 200, flight: 440, fade: 160
+    land: 130, stamp: 150, reveal: 180, rise: 200, hop: 260, flip: 220, recall: 200, drop: 140, back: 180, shake: 280, sheen: 500, chip: 800,
+    pop: 120, hold: 200, flight: 560, fade: 120, sink: 180, lean: 420, rest: 180
   }
 } as const;
 
@@ -47,19 +50,19 @@ export function watchReduced(fn: () => void): void {
 }
 
 /** Running one-shot classes per element, so a repeated once() restarts cleanly instead of being cut short by the earlier timer. */
-const running = new WeakMap<HTMLElement, Map<string, () => void>>();
+const running = new WeakMap<Element, Map<string, () => void>>();
 
 /**
  * Adds a one-shot class and removes it on the element's own animationend, or after `fallbackMs` (animationend never fires for
  * an element that is hidden or has no animation). Re-adding restarts the animation. With `name`, only the end of that keyframes
  * animation counts (another animation on the same element, or on its ::before/::after, may end first).
  */
-export function once(el: HTMLElement, cls: string, fallbackMs = 700, name?: string): void {
+export function once(el: HTMLElement | SVGElement, cls: string, fallbackMs = 700, name?: string): void {
   let mine = running.get(el);
   mine?.get(cls)?.();
   if (el.classList.contains(cls)) {
     el.classList.remove(cls);
-    void el.offsetWidth; // restart the animation
+    el.getBoundingClientRect(); // restart the animation
   }
   el.classList.add(cls);
   let timer = 0;
@@ -100,9 +103,9 @@ export function measure(nodes: Iterable<HTMLElement>): Map<HTMLElement, DOMRect>
 
 /**
  * FLIP: each node in `before` that moved glides from its old position to its new one (individual `translate`, so the node's own
- * transform keeps working). `jitter` adds up to that many ms of random delay per node.
+ * transform keeps working). `delay` (ms) holds them all where they were; `jitter` adds up to that much more at random per node.
  */
-export function flip(before: Map<HTMLElement, DOMRect>, opts: { duration?: number; jitter?: number } = {}): Animation[] {
+export function flip(before: Map<HTMLElement, DOMRect>, opts: { duration?: number; delay?: number; jitter?: number } = {}): Animation[] {
   if (reduced()) return [];
   const out: Animation[] = [];
   for (const [node, was] of before) {
@@ -113,7 +116,7 @@ export function flip(before: Map<HTMLElement, DOMRect>, opts: { duration?: numbe
     if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
     const anim = animate(node, [{ translate: `${dx}px ${dy}px` }, { translate: '0 0' }], {
       duration: opts.duration ?? T.dur.flip,
-      delay: opts.jitter ? Math.random() * opts.jitter : 0,
+      delay: (opts.delay ?? 0) + Math.random() * (opts.jitter ?? 0),
       easing: EASE_OUT,
       fill: 'backwards'
     });
@@ -142,12 +145,12 @@ export function fromRect(el: HTMLElement, from: DOMRect, opts: { duration?: numb
 }
 
 /**
- * Counts `el`'s text from `from` to `to` with an ease-out cubic. Returns a cancel function that leaves the current number shown;
+ * Counts the score in `el` from `from` to `to` with an ease-out cubic. Returns a cancel function that leaves the current number shown;
  * the caller decides the final text. Under reduced motion it writes `to` at once.
  */
 export function countTo(el: Element, from: number, to: number, ms = 380, onDone?: () => void): () => void {
   if (reduced() || from === to || ms <= 0) {
-    el.textContent = String(to);
+    el.textContent = num(to);
     onDone?.();
     return () => undefined;
   }
@@ -156,7 +159,7 @@ export function countTo(el: Element, from: number, to: number, ms = 380, onDone?
     // Started from an animation event, the first frame's timestamp can precede `start` (it is the frame's own start time).
     const p = Math.min(1, Math.max(0, (now - start) / ms));
     const eased = 1 - (1 - p) ** 3;
-    el.textContent = String(Math.round(from + (to - from) * eased));
+    el.textContent = num(Math.round(from + (to - from) * eased));
     if (p < 1) raf = requestAnimationFrame(step);
     else onDone?.();
   });

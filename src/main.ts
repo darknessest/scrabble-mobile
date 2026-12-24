@@ -3,17 +3,28 @@ import { createApp } from './app/store';
 import { dictStatus, ensureDict } from './dict/dictionary';
 import { createManualClient, createManualHost, createRelayLink } from './net/peer';
 import { joinUrl, newRoomCode, normalizeRoomCode, relayToken, roomFromLocation } from './net/room';
+import { decodeSdp } from './net/sdpCodec';
 import { applyUpdate, registerServiceWorker } from './platform/sw';
-import { clearSnapshot, loadSnapshot, saveSnapshot } from './storage/persist';
+import { clearSnapshot, loadSnapshots, saveSnapshot } from './storage/persist';
 import { mountUi } from './ui/index';
 
 const relayUrl = import.meta.env.VITE_RELAY_URL;
 if (relayUrl) relayToken(); // minted at startup, before any tab can join
 
-// The startup join below passes through endSession's showRoom(null) and back to the same URL, which would drop a sheet's
-// history marker from the entry a reload restored; it is put back so mountUi can adopt that entry (see ui/index.ts).
-const bootHref = location.href;
-const bootState: unknown = history.state;
+// A home-screen shortcut (?go=solo, ?go=host in the manifest) counts once: a reload must not start or resume a game again. A
+// join link says more, so it wins. Other parameters (the ?ice=relay test setting) and the entry's state stay.
+const launch = takeLaunch();
+// Every history entry of the app carries a mark (ui/index.ts); one a link made has none.
+const returning = history.state !== null;
+
+function takeLaunch(): 'solo' | 'host' | null {
+  const url = new URL(location.href);
+  const go = url.searchParams.get('go');
+  if (go === null || roomFromLocation()) return null;
+  url.searchParams.delete('go');
+  history.replaceState(history.state, '', url);
+  return go === 'solo' || go === 'host' ? go : null;
+}
 
 const app = createApp({
   version: __APP_VERSION__,
@@ -21,13 +32,20 @@ const app = createApp({
     status: dictStatus,
     ensure: (key, onProgress) => ensureDict(key, (loaded, total) => onProgress(total ? loaded / total : 0)),
   },
-  storage: { save: saveSnapshot, load: loadSnapshot, clear: clearSnapshot },
+  storage: { save: saveSnapshot, load: loadSnapshots, clear: clearSnapshot },
   net: {
     relay: relayUrl ? (room, role, log) => createRelayLink({ relayUrl, room, role, token: relayToken(), log }) : null,
     manualHost: (log) => createManualHost({ log }),
     manualClient: (offerCode, log) => createManualClient(offerCode, { log }),
     newRoomCode,
     normalizeRoomCode,
+    codeType(text) {
+      try {
+        return decodeSdp(text).type === 'answer' ? 'answer' : 'offer';
+      } catch {
+        return null;
+      }
+    },
     joinUrl,
     roomFromLocation,
   },
@@ -56,6 +74,15 @@ const app = createApp({
         if (document.visibilityState === 'hidden') fn();
       });
     },
+    onShow(fn) {
+      addEventListener('pageshow', () => fn());
+      addEventListener('focus', () => fn()); // two windows side by side are both visible
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') fn();
+      });
+    },
+    returning,
+    launch,
     copy: (text) => navigator.clipboard.writeText(text),
     showRoom(room) {
       // The same URL keeps the entry's state, so a sheet's history entry keeps its marker through the Menu's Resync.
@@ -75,7 +102,5 @@ addEventListener('hashchange', (e) => {
   const room = roomFromLocation();
   if (room) app.actions.join(room);
 });
-
-if (bootState !== null && history.state === null && location.href === bootHref) history.replaceState(bootState, '', bootHref);
 
 mountUi(document.getElementById('app')!, app);

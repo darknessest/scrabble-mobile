@@ -1,10 +1,10 @@
 import type { AppState } from '../app/types';
 import { BOARD_SIZE, CENTER, PREMIUMS } from '../core/board';
-import type { PlayerId, Premium } from '../core/types';
-import { h, text } from './dom';
+import type { Board, PlayerId, Premium } from '../core/types';
+import { attr, focusOn, h, icon, text } from './dom';
 import type { UiEvent } from './events';
 import { canFly, type Flights } from './flight';
-import { cellName } from './format';
+import { cellName, num } from './format';
 import { once, reduced, T } from './motion';
 
 const N = BOARD_SIZE;
@@ -37,12 +37,28 @@ function beat(tile: HTMLElement, cls: string, fallbackMs: number, name: string):
   once(tile, cls, fallbackMs, name);
 }
 
+/**
+ * How the word in progress looks (game.ts decides, the zone carries it as data-word). '': no tiles placed; building: not a legal
+ * move yet, which is no mistake; ok; unchecked: legal, but there is no dictionary to look it up in; wrong: not in the dictionary;
+ * refused: Play was tapped on a move that does not count, or the host turned it down.
+ */
+export type WordLook = '' | 'building' | 'ok' | 'unchecked' | 'wrong' | 'refused';
+
 interface Look {
   kind: 'pend' | 'ghost' | 'q' | '';
+  /** My pending tile: another tile taking its cell lands anew. */
+  id?: string;
   letter: string;
   value: string;
   blank: boolean;
   last: boolean;
+}
+
+type Spot = { x: number; y: number };
+
+/** The typing cursor (cursor.ts): the square the next letter goes to, and which way the word runs. */
+export interface Cursor extends Spot {
+  down: boolean;
 }
 
 interface Cell {
@@ -51,6 +67,8 @@ interface Cell {
   letter: HTMLElement;
   value: HTMLElement;
   emptyLabel: string;
+  /** What it says of its square, before name() adds what a tap would do there. */
+  label: string;
   key: string;
 }
 
@@ -76,12 +94,54 @@ export interface BoardView {
   zone: HTMLElement;
   /** Patches the board and plays this render's events; returns the score flights it started (one per move that flies). */
   update(s: AppState, ev?: UiEvent[]): Launch[];
-  /** Viewport rects of the pending (placed, uncommitted) tiles, keyed by tile id; read before a recall. */
+  /** Viewport rects of the pending (placed, uncommitted) tiles of the state drawn last, by tile id. */
   tileRects(s: AppState): Map<string, DOMRect>;
+  /** Rings the word in progress and shows its badge: the score, or a cross on a word that does not count. */
+  judge(s: AppState, look: WordLook): void;
   /** Shakes the pending tiles (an invalid Play). */
   shake(): void;
-  /** Board cell under an element, if any. */
-  cellAt(target: Element | null): { x: number; y: number; btn: HTMLButtonElement } | null;
+  /** Moves focus to the board's current square: the last one that had it, the start square at first. */
+  focusSquare(): void;
+  /** Shows the typing cursor, or none. Its square becomes the current one, and takes the focus if a square has it. */
+  setCursor(c: Cursor | null): void;
+  /** Shakes the cursor's arrow: no tile for that letter. */
+  deny(): void;
+  /** The start square, and one gold pulse of its ring (the first game's hint); returns how to stop it. */
+  start: HTMLElement;
+  pulse(): () => void;
+  /** Board cell under an element, if any; with viewport coordinates also in the thin gaps between cells. */
+  cellAt(target: Element | null, clientX?: number, clientY?: number): { x: number; y: number; btn: HTMLButtonElement } | null;
+  /** What a click on a cell does, for a tap taken on release (drag.ts). False when no cell is there. */
+  tap(target: Element, clientX: number, clientY: number): boolean;
+}
+
+type Edge = 't' | 'r' | 'b' | 'l';
+
+/**
+ * The last cell of the word through `at`, and the side of it that the word's badge and '+N' chip sit on: above an across word and
+ * right of a down word. Where a letter stands there, or the board ends, the other side; and only then the square the word grows
+ * into. With letters all round it covers one.
+ */
+function wordEnd(at: Spot, down: boolean, taken: (x: number, y: number) => boolean): { i: number; edge: Edge } {
+  let { x, y } = at;
+  if (down) while (y + 1 < N && taken(x, y + 1)) y++;
+  else while (x + 1 < N && taken(x + 1, y)) x++;
+  const beside: Record<Edge, Spot> = { t: { x, y: y - 1 }, r: { x: x + 1, y }, b: { x, y: y + 1 }, l: { x: x - 1, y } };
+  const sides: Edge[] = down ? ['r', 'l', 'b'] : ['t', 'b', 'r'];
+  const inside = sides.filter((e) => beside[e].x >= 0 && beside[e].x < N && beside[e].y >= 0 && beside[e].y < N);
+  return { i: y * N + x, edge: inside.find((e) => !taken(beside[e].x, beside[e].y)) ?? inside[0] };
+}
+
+/** Does the main word of these tiles read down? A single tile belongs to the longer of its two words, as in core/rules. */
+function readsDown(cells: Spot[], taken: (x: number, y: number) => boolean): boolean {
+  if (cells.length > 1) return cells[0].x === cells[1].x;
+  const { x, y } = cells[0];
+  const run = (dx: number, dy: number) => {
+    let n = 0;
+    while (taken(x + dx * (n + 1), y + dy * (n + 1))) n++;
+    return n;
+  };
+  return run(0, 1) + run(0, -1) > run(1, 0) + run(-1, 0);
 }
 
 /**
@@ -118,7 +178,7 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
       prem ? h('span', { class: `g${p === 'CENTER' ? ' star' : ''}`, 'aria-hidden': 'true' }, prem.mark) : null,
       tile
     );
-    cells.push({ btn, tile, letter, value, emptyLabel, key: '' });
+    cells.push({ btn, tile, letter, value, emptyLabel, label: emptyLabel, key: '' });
     grid.append(btn);
   }
 
@@ -132,12 +192,57 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
     cells[focus].btn.tabIndex = -1;
     focus = i;
     cells[i].btn.tabIndex = 0;
-    if (move) cells[i].btn.focus();
+    if (move) cells[i].btn.focus({ preventScroll: true });
+  }
+
+  // The typing cursor: a ring and an arrow in the square, on top of whatever is there.
+  const arrow = icon('arrow', 'ico tip');
+  const mark = h('span', { class: 'mark', 'aria-hidden': 'true' }, arrow);
+  let cursor = -1;
+  let down = false;
+  /** The selected rack tile, as the empty squares read it out: 'place I'. */
+  let holding = '';
+  function name(i: number): void {
+    const { btn, label, key } = cells[i];
+    attr(btn, 'aria-label', `${label}${!key && holding ? `, place ${holding}` : ''}${i === cursor ? `, typing ${down ? 'down' : 'across'}` : ''}`);
+  }
+  function setCursor(c: Cursor | null): void {
+    const was = cursor;
+    cursor = c ? c.y * N + c.x : -1;
+    down = !!c?.down;
+    if (was >= 0 && was !== cursor) {
+      cells[was].btn.classList.remove('cur', 'down');
+      name(was);
+      mark.remove();
+    }
+    if (cursor < 0) return;
+    const { btn } = cells[cursor];
+    if (was !== cursor) btn.append(mark);
+    btn.classList.add('cur');
+    btn.classList.toggle('down', down);
+    name(cursor);
+    setFocus(cursor, grid.contains(document.activeElement));
+  }
+
+  function cellAt(target: Element | null, clientX?: number, clientY?: number): ReturnType<BoardView['cellAt']> {
+    let i = indexOf(target);
+    if (i < 0 && target === grid && clientX !== undefined && clientY !== undefined) {
+      // The gaps are a pixel wide: the square on either side will do.
+      const r = grid.getBoundingClientRect();
+      const nth = (d: number, size: number) => Math.min(N - 1, Math.max(0, Math.floor((d / size) * N)));
+      i = nth(clientY - r.top, r.height) * N + nth(clientX - r.left, r.width);
+    }
+    return i < 0 ? null : { x: i % N, y: (i / N) | 0, btn: cells[i].btn };
+  }
+
+  function tap(target: Element, clientX: number, clientY: number): boolean {
+    const c = cellAt(target, clientX, clientY);
+    if (c) onCell(c.x, c.y);
+    return !!c;
   }
 
   grid.addEventListener('click', (e) => {
-    const i = indexOf(e.target);
-    if (i >= 0) onCell(i % N, (i / N) | 0);
+    if (e.target instanceof Element) tap(e.target, e.clientX, e.clientY);
   });
   grid.addEventListener('focusin', (e) => {
     const i = indexOf(e.target);
@@ -153,20 +258,21 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
     setFocus(next, true);
   });
 
-  function patch(cell: Cell, look: Look | null): void {
-    const key = look ? `${look.kind}|${look.letter}|${look.value}|${look.blank}|${look.last}` : '';
+  function patch(i: number, look: Look | null): void {
+    const cell = cells[i];
+    const key = look ? `${look.kind}|${look.id ?? ''}|${look.letter}|${look.value}|${look.blank}|${look.last}` : '';
     if (cell.key === key) return;
-    const wasPending = cell.key.startsWith('pend|');
+    const wasPending = !!look?.id && cell.key.startsWith(`pend|${look.id}|`);
     cell.key = key;
     cell.tile.hidden = !look;
     cell.btn.classList.toggle('full', !!look);
     if (!look) {
-      cell.btn.setAttribute('aria-label', cell.emptyLabel);
-      return;
+      cell.label = cell.emptyLabel;
+      return name(i);
     }
     const running = FX.filter((c) => cell.tile.classList.contains(c)).map((c) => ` ${c}`).join('');
-    cell.tile.className = `tile${look.kind ? ` ${look.kind}` : ''}${look.blank ? ' bl' : ''}${look.last ? ' last' : ''}${running}`;
-    // Tap, drop or move: the tile settles into the pending lift.
+    cell.tile.className = `tile${look.kind ? ` ${look.kind}` : ''}${look.blank ? ' bl' : ''}${look.value.length > 1 ? ' ten' : ''}${look.last ? ' last' : ''}${running}`;
+    // Tap, drop or move (or a swap with the tile that was here): the tile settles into the pending lift.
     if (look.kind === 'pend' && !wasPending) beat(cell.tile, 'land', T.dur.land + SLACK, 'tLand');
     text(cell.letter, look.letter);
     text(cell.value, look.value);
@@ -174,7 +280,8 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
     const what = look.kind === 'q' ? 'blank tile, choose a letter' : look.letter;
     const note =
       look.kind === 'pend' ? ' (placed)' : look.kind === 'ghost' ? ' (opponent drafting)' : look.last ? ' (last move)' : '';
-    cell.btn.setAttribute('aria-label', `${at} ${what}${note}`);
+    cell.label = `${at} ${what}${note}`;
+    name(i);
   }
 
   /**
@@ -182,7 +289,7 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
    * `total` (the scorer's score now) the chip then flies to their plaque, else it rises in place. An `earlier` word of a
    * catch-up has neither chip nor sheen: its cells may hold several words.
    */
-  function playMove(e: Extract<UiEvent, { t: 'move' }>, total: number | null, earlier: boolean): Launch | null {
+  function playMove(e: Extract<UiEvent, { t: 'move' }>, board: Board, total: number | null, earlier: boolean): Launch | null {
     const mine = e.by === 'me';
     const cls = mine ? 'stamp' : 'reveal';
     const n = e.cells.length;
@@ -207,32 +314,33 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
         once(t, 'sheen', settled + T.dur.sheen + n * T.stagger.sheen + SLACK, 'tSheen');
       }
     }
-    const end = e.cells[n - 1];
-    const host = end ? cells[end.y * N + end.x]?.btn : null;
-    if (!host || earlier) return null;
+    if (!n || earlier) return null;
+    const taken = (x: number, y: number) => !!board[y]?.[x];
+    const { i: at, edge } = wordEnd(e.cells[n - 1], readsDown(e.cells, taken), taken);
+    const host = cells[at].btn;
     const delay = Math.max(0, n - 1) * step + dur / 2;
     if (!fly || total === null || !fly.target(e.player)) {
-      gain(host, e.score, e.bingo, delay);
+      gain(host, edge, e.score, e.bingo, delay);
       return null;
     }
     // Pop, hold to be read, then fly.
     const launch: Launch = { session, player: e.player, moveNumber: e.moveNumber, total };
     const wait = delay + T.dur.pop + T.dur.hold;
-    fly.flights.send(chip(host, e.score, e.bingo, delay, true), wait, () => fly.target(e.player), () => fly.landed(launch));
+    fly.flights.send(chip(host, edge, e.score, e.bingo, delay, true), wait, () => fly.target(e.player), () => fly.landed(launch));
     return launch;
   }
 
-  /** The '+N' chip on the word's last tile, popping after `delay` ms. `flight`: it only pops and stays (flight.ts takes it on). */
-  function chip(host: HTMLElement, score: number, bingo: boolean, delay: number, flight = false): HTMLElement {
-    const el = h('span', { class: `gain${flight ? ' flight' : ''}${bingo ? ' bingo' : ''}`, 'aria-hidden': 'true' }, `+${score}`);
+  /** The '+N' chip at the end of the word, popping after `delay` ms. `flight`: it only pops and stays (flight.ts takes it on). */
+  function chip(host: HTMLElement, edge: Edge, score: number, bingo: boolean, delay: number, flight = false): HTMLElement {
+    const el = h('span', { class: `gain${flight ? ' flight' : ''}${bingo ? ' bingo' : ''}`, 'data-edge': edge, 'aria-hidden': 'true' }, num(score, true));
     el.style.setProperty('--gd', `${Math.round(delay)}ms`);
     host.append(el);
     return el;
   }
 
   /** The in-place chip: pops on the word's last tile, then rises and fades. Removed on its animationend or a fallback timer. */
-  function gain(host: HTMLElement, score: number, bingo: boolean, delay: number): void {
-    const el = chip(host, score, bingo, delay);
+  function gain(host: HTMLElement, edge: Edge, score: number, bingo: boolean, delay: number): void {
+    const el = chip(host, edge, score, bingo, delay);
     let timer = 0;
     const done = (ev?: AnimationEvent) => {
       if (ev && ev.target !== el) return;
@@ -248,11 +356,18 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
     if ((v?.sessionId ?? '') !== session) {
       session = v?.sessionId ?? '';
       fly?.flights.settle();
+      setFocus(START, false);
     }
     const key = (x: number, y: number) => y * N + x;
     const pending = new Map(s.local.placements.map((p) => [key(p.x, p.y), p]));
     const ghosts = new Map((s.remoteDraft ?? []).map((d) => [key(d.x, d.y), d]));
-    const last = new Set((v?.lastMove?.cells ?? []).map((c) => key(c.x, c.y)));
+    // The amber face marks the move just made: a pass or a swap after it clears it.
+    const fresh = v?.lastMove?.moveNumber === v?.moveNumber ? v?.lastMove : null;
+    const last = new Set((fresh?.cells ?? []).map((c) => key(c.x, c.y)));
+    const tile = s.local.exchange.active ? undefined : v?.rack.find((t) => t.id === s.local.selected);
+    const held = tile ? tile.letter || 'blank' : '';
+    const renamed = held !== holding;
+    holding = held;
     const asking = s.ui.sheet === 'blank' && s.ui.blankFor ? key(s.ui.blankFor.x, s.ui.blankFor.y) : -1;
 
     for (let i = 0; i < N * N; i++) {
@@ -260,12 +375,14 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
       const p = pending.get(i);
       const g = ghosts.get(i);
       let look: Look | null = null;
-      if (p) look = { kind: 'pend', letter: p.letter, value: p.blank ? '' : String(p.value), blank: !!p.blank, last: false };
+      // A blank waiting for its letter shows over the tile it may push out.
+      if (i === asking) look = { kind: 'q', letter: '?', value: '', blank: true, last: false };
+      else if (p) look = { kind: 'pend', id: p.tileId, letter: p.letter, value: p.blank ? '' : String(p.value), blank: !!p.blank, last: false };
       else if (placed)
         look = { kind: '', letter: placed.letter, value: placed.blank ? '' : String(placed.value), blank: !!placed.blank, last: last.has(i) };
-      else if (i === asking) look = { kind: 'q', letter: '?', value: '', blank: true, last: false };
       else if (g) look = { kind: 'ghost', letter: g.letter, value: '', blank: !!g.blank, last: false };
-      patch(cells[i], look);
+      patch(i, look);
+      if (renamed && !look) name(i);
     }
 
     // Chips fly only while the switch is on, motion is not reduced, the page shows and no sheet covers the board.
@@ -276,47 +393,67 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
     const moves = events.filter((e) => e.t === 'move');
     const launches: Launch[] = [];
     for (const e of moves) {
-      const launch = playMove(e, flying ? (v?.scores[e.player] ?? 0) : null, e.moveNumber !== v?.lastMove?.moveNumber);
+      const launch = v && playMove(e, v.board, flying ? (v.scores[e.player] ?? 0) : null, e.moveNumber !== v.lastMove?.moveNumber);
       if (launch) launches.push(launch);
     }
     const shown = new Set<number>();
     for (const i of ghosts.keys()) if (cells[i].key.startsWith('ghost|')) shown.add(i);
     ghostsBefore = shown;
 
-    // The score chip sits on the last pending tile in reading order (the end of the word); it re-pops when its value changes.
-    const ev = s.local.evaluation;
-    const end = s.local.placements.reduce((m, p) => Math.max(m, key(p.x, p.y)), -1);
-    if (ev && end >= 0) {
-      const label = ev.ok ? `+${ev.score}` : '✕';
-      const moved = badge.parentElement !== cells[end].btn;
-      if (moved) cells[end].btn.append(badge);
-      if (moved || badge.textContent !== label) once(badge, 'bump', T.med + SLACK, 'bBump');
-      text(badge, label);
-    } else {
-      badge.remove();
-    }
-    zone.classList.toggle('bad', ev?.ok === false);
     zone.classList.toggle('armed', s.local.selected !== null && !s.local.exchange.active);
     return launches;
+  }
+
+  /** Cells ringed red as a word the dictionary does not know (committed tiles in it too). */
+  let bad = new Set<number>();
+  function judge(s: AppState, look: WordLook): void {
+    attr(zone, 'data-word', look || null);
+    const ev = s.local.evaluation;
+    const red = look === 'wrong' || look === 'refused';
+    // Only a real word gets a badge: tiles that do not form one yet have nothing to say.
+    const word = ev?.ok ? ev.words[0]?.cells : ev?.error === 'invalid_word' && red ? ev.cells : undefined;
+    const now = new Set(red && !ev?.ok ? (word ?? []).map((c) => c.y * N + c.x) : []);
+    for (const i of bad) if (!now.has(i)) cells[i].btn.classList.remove('bad');
+    for (const i of now) cells[i].btn.classList.add('bad');
+    bad = now;
+    if (!word?.length) return badge.remove();
+    // The badge sits at the end of the word and re-pops when it moves or its value changes.
+    const taken = (x: number, y: number) => !!s.view?.board[y]?.[x] || s.local.placements.some((p) => p.x === x && p.y === y);
+    const { i, edge } = wordEnd(word[word.length - 1], word.length > 1 && word[0].x === word[1].x, taken);
+    const label = red ? '✕' : ev?.ok ? num(ev.score, true) : '';
+    const moved = badge.parentElement !== cells[i].btn || badge.dataset.edge !== edge;
+    if (moved) cells[i].btn.append(badge);
+    badge.dataset.edge = edge;
+    if (moved || badge.textContent !== label) once(badge, 'bump', T.med + SLACK, 'bBump');
+    text(badge, label);
   }
 
   return {
     zone,
     update,
+    judge,
     tileRects(s) {
       const rects = new Map<string, DOMRect>();
       for (const p of s.local.placements) {
         const cell = cells[p.y * N + p.x];
-        if (cell && !cell.tile.hidden) rects.set(p.tileId, cell.tile.getBoundingClientRect());
+        // A tile being dropped (data-land) is carried home by the floating one.
+        if (cell && !cell.tile.hidden && !cell.tile.hasAttribute('data-land')) rects.set(p.tileId, cell.tile.getBoundingClientRect());
       }
       return rects;
     },
     shake() {
       for (const cell of cells) if (cell.key.startsWith('pend|')) beat(cell.tile, 'shake', T.dur.shake + SLACK, 'tShake');
     },
-    cellAt(target) {
-      const i = indexOf(target);
-      return i < 0 ? null : { x: i % N, y: (i / N) | 0, btn: cells[i].btn };
-    }
+    focusSquare: () => focusOn(cells[focus].btn),
+    setCursor,
+    deny: () => once(arrow, 'shake', T.dur.shake + SLACK, 'tShake'),
+    start: cells[START].btn,
+    pulse() {
+      const { btn } = cells[START];
+      once(btn, 'hint', 2 * T.dur.lean + T.dur.rest + SLACK, 'hintRing');
+      return () => btn.classList.remove('hint');
+    },
+    cellAt,
+    tap
   };
 }
