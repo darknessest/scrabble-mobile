@@ -117,7 +117,9 @@ the exports listed below.
     once a first beat came: older builds send none), and a socket whose ping stays unanswered that long is opened again. After 10
     minutes without a game message the beats stop until the next one, so that the room can hibernate.
   - `createManualHost({ iceServers })` / `createManualClient(offerCode, { iceServers })`: the offline two-QR exchange, using compact
-    codes.
+    codes. A host whose code and reply have not found each other within 20 s reports `failed` (ICE without one usable address stays `new` for
+    good); a guest cannot tell a slow host from one out of reach, so it stays `connecting`, keeps its reply on screen and offers
+    Retry beside it. A link that comes up later still counts.
 - `sdpCodec.ts`: compact offer and answer codes (ufrag, pwd, fingerprint, setup role, candidates), about 100–150 characters, rebuilt
   into a valid data-channel SDP on the other side.
 - `room.ts`: `newRoomCode()`, `normalizeRoomCode(input)` (null for malformed input), `joinUrl(room)`, `roomFromLocation()`,
@@ -141,6 +143,21 @@ the exports listed below.
 - ICE servers default to `stun:stun.cloudflare.com:3478`. TURN servers come only from the relay, on request; a room that has them
   re-sends them to a re-joining socket and renews them while both players stay, and the host restarts ICE onto renewed ones when
   its connection runs through TURN. Manual mode also works with no internet at all (host candidates on the LAN).
+- Networks without a router: manual codes need one IP link between the devices, whatever carries it: Wi-Fi, a phone's hotspot, or
+  Bluetooth tethering, with or without internet. The link has to be there when the codes are made, so "Show code" after the steps
+  makes a new one (`renewOffer`). Without the camera permission a desktop browser or Safari hides its address behind a `.local`
+  name, Chrome on Android gives only the address of its default network, and a phone that is the hotspot and has no other network
+  may have none to offer. One code with a real address is enough (the other side becomes a peer-reflexive candidate), and the
+  guest's has one, since scanning the offer needed the camera. After a failed try the host has used its camera as well, so Retry
+  makes a better code.
+- Bluetooth (checked December 2026, `ui/nearby.ts` has the steps shown to players): there is no Bluetooth transport, because no
+  browser lets a page be the side that is found. [Web Bluetooth](https://github.com/whatwg/bluetooth/issues/78) and Web Serial only
+  connect outwards, and Safari and Firefox for Android have neither. What works is the network Android shares over Bluetooth: to
+  another Android phone, or to Windows. The joining Android phone has to leave Wi-Fi and mobile data, since the browser only uses the
+  default network. Chromebooks cannot join one, and for iPhones and Macs no dependable way was found. From Android 17 on, a browser needs the
+  ["Nearby devices" permission](https://developer.android.com/privacy-and-security/local-network-permission) for any local link, the
+  same Wi-Fi included, and drops the packets silently without it. Two phones without Wi-Fi are better off with a Wi-Fi hotspot. The
+  tethering routes come from documentation and source code and an emulated network; nobody has tried them on phones yet.
 - Hidden test setting: a page opened with `?ice=relay` makes its relay links relay-only (`iceTransportPolicy: 'relay'`), so
   the TURN path can be tried between devices that would otherwise connect directly. It applies to the first relay room that page
   opens (and its reconnects), is never stored, and does not affect manual links.

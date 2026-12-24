@@ -31,6 +31,10 @@ function relayOnlyFor(room: string): boolean {
 const CHANNEL_LABEL = 'game';
 const GATHER_CAP_MS = 3000;
 const ICE_GRACE_MS = 6000; // 'disconnected' often recovers by itself
+/** Manual links: two codes that have not found each other by then will not. ICE says so after some 15 s, or never (watchManual). */
+const MEET_MS = 20_000;
+/** Found but not up yet: Firefox may wait half a minute for the other side to repeat a handshake it heard too early. */
+const MEET_ROUNDS = 3;
 const PING_MS = 25_000;
 const SILENCE_MS = 60_000;
 // While the relay carries the game nothing else tells a sleeping phone or a dead network: both sides say that they are there.
@@ -217,12 +221,17 @@ function prefixed(log: LinkOptions['log'], prefix: string) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Manual (two-QR) links: non-trickle, one negotiation, no recovery beyond what ICE does by itself.
+// Manual (two-QR) links: non-trickle, one negotiation, no recovery beyond what ICE does by itself. Any IP network the two devices
+// share when the codes are made will do, with or without internet: Wi-Fi, a phone's hotspot, Bluetooth tethering. A browser that may
+// not use the camera (yet) may hide its address behind a .local name, or have none to offer; one code with a real address is enough,
+// and the guest's has one, for it was made after a scan. Failing that, the scan of the reply has given the host the camera, so a
+// second try has one. A code made before its device was on that network is no use.
 
 export async function createManualHost(options: LinkOptions = {}): Promise<ManualHost> {
   const pc = new RTCPeerConnection({ iceServers: options.iceServers ?? DEFAULT_ICE_SERVERS });
   const core = createCore(() => pc.close(), prefixed(options.log, 'manual host'));
-  core.attach(pc.createDataChannel(CHANNEL_LABEL), watchManual(pc, core));
+  const watch = watchManual(pc, core, () => core.setStatus('failed', 'Could not connect'));
+  core.attach(pc.createDataChannel(CHANNEL_LABEL), watch.update);
   try {
     await pc.setLocalDescription(await pc.createOffer());
     await iceGathered(pc);
@@ -236,6 +245,7 @@ export async function createManualHost(options: LinkOptions = {}): Promise<Manua
         if (pc.signalingState !== 'have-local-offer') throw new Error('Not waiting for an answer');
         await pc.setRemoteDescription(answer);
         core.setStatus('connecting');
+        watch.expect();
       },
     });
   } catch (err) {
@@ -249,13 +259,16 @@ export async function createManualClient(offerCode: string, options: LinkOptions
   if (offer.type !== 'offer') throw new Error('Not an offer code');
   const pc = new RTCPeerConnection({ iceServers: options.iceServers ?? DEFAULT_ICE_SERVERS });
   const core = createCore(() => pc.close(), prefixed(options.log, 'manual client'));
-  const update = watchManual(pc, core);
-  pc.ondatachannel = (event) => core.attach(event.channel, update);
+  // This side cannot tell a host that has not scanned the reply yet from one it cannot reach. The reply stays good: a host that
+  // scans it late still gets through.
+  const watch = watchManual(pc, core, () => core.setStatus('connecting', 'No answer yet'));
+  pc.ondatachannel = (event) => core.attach(event.channel, watch.update);
   try {
     await pc.setRemoteDescription(offer);
     await pc.setLocalDescription(await pc.createAnswer());
     await iceGathered(pc);
     core.setStatus('connecting');
+    watch.expect();
     return Object.assign(core.link, { answerCode: encodeSdp(pc.localDescription!) });
   } catch (err) {
     pc.close();
@@ -263,16 +276,32 @@ export async function createManualClient(offerCode: string, options: LinkOptions
   }
 }
 
-/** Keeps the status in step with the connection; returns the update function for the data channel events. */
-function watchManual(pc: RTCPeerConnection, core: LinkCore): () => void {
+/**
+ * Keeps the status in step with the connection. `update` is for the data channel's events; `expect` starts the wait for the other
+ * side, and `missed` says that it was in vain: ICE without one usable address on either side stays 'new' and never fails. A link
+ * that comes up after all still counts; one that was up and has ended never becomes one that is awaited.
+ */
+function watchManual(pc: RTCPeerConnection, core: LinkCore, missed: () => void): { update(): void; expect(): void } {
+  let met = false;
   const update = () => {
     const wasUp = core.link.status === 'connected' || core.link.status === 'reconnecting';
-    if (pc.connectionState === 'failed') core.setStatus('failed', wasUp ? 'Connection lost' : 'Could not connect');
-    else if (core.channelOpen()) core.setStatus(pc.connectionState === 'disconnected' ? 'reconnecting' : 'connected');
+    met ||= core.channelOpen();
+    if (pc.connectionState === 'failed') {
+      if (wasUp) core.setStatus('failed', 'Connection lost');
+      else if (!met) missed();
+    } else if (core.channelOpen()) core.setStatus(pc.connectionState === 'disconnected' ? 'reconnecting' : 'connected');
     else if (wasUp) core.setStatus('failed', 'Connection closed');
   };
   pc.onconnectionstatechange = update;
-  return update;
+  const expect = (rounds = MEET_ROUNDS) => {
+    setTimeout(() => {
+      if (core.link.status !== 'connecting') return;
+      const found = pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed';
+      if (found && rounds > 1) expect(rounds - 1);
+      else missed();
+    }, MEET_MS);
+  };
+  return { update, expect };
 }
 
 /** Resolves when gathering completes or after GATHER_CAP_MS with whatever was gathered (an unreachable STUN server only delays it). */

@@ -6,6 +6,7 @@ import { createArming, freshKey, REPLACE, unfinished, type ScreenView } from './
 import type { IconName } from './icons';
 import type { UiApp } from './index';
 import { once } from './motion';
+import { createNearby } from './nearby';
 import type { Scanner } from './scanner';
 
 /** How long the copy icon and the code's dash show a check after a successful copy. */
@@ -33,6 +34,8 @@ interface Status {
   offline?: boolean;
   /** The code shown has been used up with its link: nobody may scan it any more. */
   spent?: boolean;
+  /** The two codes never met: what may have kept them apart. */
+  unmet?: boolean;
 }
 
 const ACTIONS: Record<Action, { icon: IconName; label: string }> = {
@@ -144,6 +147,16 @@ export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: stri
   );
   const tabs = h('div', { class: 'seg', role: 'group', 'aria-label': 'Connection type' }, tabCode, tabLan);
 
+  // No Wi-Fi around: what else can join the two devices, in the place of the code.
+  const nearby = createNearby();
+  let how = false;
+  const howBtn = h('button', { class: 'nowifi', onclick: () => toggleHow() });
+  function toggleHow(): void {
+    how = !how;
+    if (!how) a.renewOffer(); // the code from before knows nothing of the network they may have made meanwhile
+    refresh();
+  }
+
   const error = h('p', { class: 'err', role: 'alert' });
 
   // A running game goes on from its board; only an invite is left behind.
@@ -153,7 +166,7 @@ export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: stri
     'main',
     { class: 'screen flow pair', 'aria-label': 'Pair' },
     backBtn,
-    h('div', { class: 'col qrcol' }, qr, h('div', { class: 'side' }, code, status, acts, take, reply, error, tabs))
+    h('div', { class: 'col qrcol' }, qr, nearby.el, h('div', { class: 'side' }, code, status, acts, take, reply, error, tabs, howBtn))
   );
 
   // The spinner holds the square until the image has decoded; then the QR fades in over it instead of popping.
@@ -274,8 +287,9 @@ export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: stri
       const host = nameOf(s, s.opponent);
       return { line: host === '?' ? "Code on the host's phone" : `New code on ${host}'s phone` };
     }
-    if (st === 'failed' || st === 'closed') return { line: detail ?? 'Not connected', dot: 'bad', action: 'retry', spent: true };
-    if (s.role === 'client') return { line: 'Let the host scan this' };
+    if (st === 'failed' || st === 'closed') return { line: detail ?? 'Not connected', dot: 'bad', action: 'retry', spent: true, unmet: detail === 'Could not connect' };
+    // A detail: no host has come for a while. It may just be slow, so the reply stays; or it shows a new code by now.
+    if (s.role === 'client') return { line: 'Let the host scan this', action: 'retry', later: !detail };
     if (!p.offerCode && p.error) return { line: p.error, dot: 'bad', action: 'retry', spent: true };
     if (st === 'connecting') return { line: 'Connecting…', dot: 'ok', found: true };
     return { line: 'Let your friend scan this' };
@@ -297,8 +311,10 @@ export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: stri
     const now = manual ? manualStatus(s) : relayStatus(s, st);
 
     // Another role, method, room or offer: what was typed or went wrong before belongs to the last one.
-    const key = `${s.role}:${p.method}:${p.room}:${isHost ? p.offerCode : ''}`;
+    const key = `${s.role}:${p.method}:${p.room}:${(isHost && p.offerCode) || ''}`;
     if (key !== shownKey) {
+      // The first code replaces none: who has opened the steps meanwhile goes on reading.
+      if (!shownKey || !key.startsWith(shownKey)) how = false;
       shownKey = key;
       pasting = false;
       problem = '';
@@ -376,6 +392,12 @@ export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: stri
     show(reply, may && pasting);
     attr(replyInput, 'aria-label', isHost ? 'Reply code' : "Host's code");
     attr(replyInput, 'placeholder', isHost ? 'Paste reply' : 'Paste code');
+
+    const mayAsk = manual && isHost && !now.action && !now.found && !pasting;
+    nearby.update(now.unmet ? 'checks' : mayAsk && how ? 'ways' : null);
+    el.classList.toggle('how', mayAsk && how);
+    show(howBtn, mayAsk);
+    text(howBtn, how ? 'Show code' : 'No Wi-Fi?');
 
     show(tabs, isHost);
     attr(tabCode, 'aria-pressed', String(!manual));

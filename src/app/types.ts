@@ -130,6 +130,7 @@ export interface AppActions {
   /** Manual host: apply the client's answer code. */
   acceptAnswer(code: string): void;
   setPairMethod(method: 'relay' | 'manual'): void;
+  renewOffer(): void; // manual host nobody has answered yet: a new code, for the network this device is on by now
   /**
    * What `input` is, without acting on it: a room code or join link, a host's offer code, a guest's answer code, or null for
    * anything else. For scanners and code fields, so a foreign QR code or a typo never leaves the screen.

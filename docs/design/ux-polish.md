@@ -72,7 +72,9 @@ never re-rendered (an incoming state must not close an open picker).
   likely as not (Host asks "New game?" first when a game with a friend is unfinished); a failed link with "Retry". The method never
   switches by itself, and a room is kept without internet: the friend waits in it. Same Wi-Fi shows two phones and an arrow the way
   the next code goes; a code whose link has failed is no longer shown. A guest who needs a new one may scan the host's room code as
-  well. No rules chips here. In a running game Back leads to its board.
+  well. "No Wi-Fi?" under the tabs puts the ways to do without in the place of the code, only those this device can take part in
+  (hotspot; Bluetooth on Android and Windows); two codes that never met put what to check there. A guest's reply stays
+  up however long the host takes; after 20 s Retry shows under it. No rules chips here. In a running game Back leads to its board.
 - **My own link** (the chat with the friend is a natural way back): the host's own invite, and the room of a game I already play in,
   open that invite or game again instead of knocking at the door as somebody new. So does a guest's reload while the host is away.
 - **Ready gate (lobby)**: avatars · ring · avatars, then the rules line (tile set, timer, min word), then Ready, then the status
