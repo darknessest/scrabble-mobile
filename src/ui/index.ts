@@ -8,7 +8,7 @@ import './contrast.css';
 import type { AppActions, AppState } from '../app/types';
 import { createAnnouncer } from './announce';
 import { byKey, focusOn, h, leaving, type Leaving } from './dom';
-import { enableTaps } from './drag';
+import { enableTaps, swipedWithTile } from './drag';
 import { diffEvents, type UiEvent } from './events';
 import { canFly } from './flight';
 import { handle as fxHandle, setFx } from './fx';
@@ -228,7 +228,7 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
       // it reached may name another room: it is the plain one under this room now.
       entry = 0;
       if (location.href !== href || ourEntry()) rewrite({ [REST]: true }, href);
-      closeTop();
+      if (!swipedWithTile()) closeTop();
       syncHistory(app.getState()); // still open (a scanner closed over the Join screen, a game): a fresh entry
       return;
     }

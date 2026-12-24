@@ -123,8 +123,9 @@ game remembers. `markRematch` builds the next game from `session.settings`.
   from then on go down one after another; it stays when the turn comes in the middle of a planned word. On a keyboard: letters
   place tiles (a blank stands in for a missing one), arrows move, Space turns, Backspace takes back, Enter plays, Escape clears the
   cursor, then an armed Pass, exchange mode, the selection, and at last the word.
-- **A word in progress is not an error.** Gold ring: being placed. Green ring and `+N`: checked and fine. Gold `+N`: legal, but
-  there is no dictionary to look it up in. Red ring on the whole word with a cross: not in the dictionary, shown only after 700 ms
+- **A word in progress is not an error.** One line runs around all its tiles, never one per tile, and so it does around the last move
+  (`outline.ts`). Gold line: being placed. Green line and `+N`: checked and fine. Gold `+N`: legal, but
+  there is no dictionary to look it up in. Red line around the whole word with a cross: not in the dictionary, shown only after 700 ms
   without another tile. Play is muted while the word is unfinished but answers a tap: red tiles, a shake and the reason, until the
   next tile. Badge and `+N` chip sit above an across word and right of a down word; where a letter stands there they take the other
   side, so they never hide one, and the square the word grows into only when both are taken.
@@ -208,7 +209,9 @@ a second.
 - `navigator.audioSession.type = 'ambient'` (when present) before creating the context, so iOS mixes with music and obeys the
   silent switch. The context is created/resumed only on real activation events (`pointerup`, `touchend`, `click`, `keydown`; a touch
   `pointerdown` does not count), resumed whenever it is not running, suspended while the page is hidden. Turning Sound on plays a
-  preview on that same tap. Nothing plays while hidden; `fx` never throws.
+  preview on that same tap. Nothing plays while hidden; `fx` never throws. After a visit to another app or a call iOS may hand back a
+  context that never resumes, or one that says it runs and is silent, so the first tap after a return replaces the context (the
+  voices are kept), as does the first one after its clock was found standing still.
 - Events: pick, place, rack, recall, shuffle, commit, reveal (doubles as the your-turn cue), bingo, invalid, exchange, pass/timeout,
   your-turn ding (only when the turn came back without a reveal), deal, countdown ticks, last-10-seconds clock on your own turn,
   ready / rules tick, guest joined / link lost / restored (not for a drop under 1.5 s), win (in solo only a new best), lose/draw.
@@ -234,6 +237,10 @@ a second.
   letting taps through. A move error goes away with the next tile or turn, and everything said about a game with that game.
 - **Keep the screen awake** (Screen Wake Lock) while a game is in progress and visible, and while the host shows the invite QR.
   Two-player games hold it while connected; solo releases it after 5 idle minutes and takes it again on the next touch.
+- **A tile is never a swipe**: iOS goes back a page with a finger that starts at the screen's edge, and took the leftmost tiles along.
+  A touch on a tile, and one on the board, the rack or bare felt within 32 px of the left or right edge, belongs to the page (its
+  `touchstart` is prevented). Android's edge swipe is the system's own: there the tile goes home, and the Back that follows is not
+  acted on. Buttons at the edge work as before.
 - **Back does what the arrow does**: it closes the camera, a sheet or Join, leaves pairing (to the board of a running game, else
   home) and the lobby, and opens the Menu over a game. Chrome on Android may skip an entry pushed without a tap, so two quick Backs
   can leave the app; the game is saved.
@@ -264,7 +271,7 @@ Turned down in the 2026-12-22 pass:
 | Undo toasts for a replaced or removed game | A second pattern beside the armed button Pass already uses. Two slots plus asking prevent the loss instead of repairing it. |
 | Applying a waiting update at launch | An automatic reload can hit a join, a pairing or another tab. The gold dot and the Menu's first row are enough. |
 | Screenshots in the manifest | Large images only Android's install dialog shows, stale with every visual change. |
-| A score breakdown (popover, or holding Play) | A hidden gesture with new text. The live `+N` and the word-level red ring answer the common questions. |
+| A score breakdown (popover, or holding Play) | A hidden gesture with new text. The live `+N` and the red line around a word answer the common questions. |
 | Tapping a placed blank to change its letter | Breaks the one rule that a tap on my own tile takes it back, to save a tap in a rare case. |
 | A drag loupe | The finger does not cover the tile, and the ring in the square's colour shows the target. |
 | The landscape score sheet in the tall phone's free band | A block of text in the calmest part of the screen; the larger scoreboard uses the space better. |

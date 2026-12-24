@@ -6,7 +6,7 @@
 /* ---- rack ---- */
 
 /* Press feel: the tile lifts a little with a deeper shadow while pressed (a selected or picked tile is already lifted). */
-.rt:not(.well):not(.sel):not(.x):active {
+.rt:not(.well):not(.sel):not(.x):is(:active, [data-press]) {
   transform: translateY(-3px);
   box-shadow: inset 0 -3px 0 var(--tile-edge), 0 6px 9px rgba(40, 20, 5, 0.42);
 }
@@ -108,7 +108,7 @@
    gain chip stays put for a moment, then fades. The fades keep the keyframe names (redefined here; the later @keyframes wins),
    because motion.once() waits for that named animation to end and would otherwise fall back to its timer. */
 @media (prefers-reduced-motion: reduce) {
-  .rt:not(.well):not(.sel):not(.x):active { transform: none; filter: brightness(0.94); }
+  .rt:not(.well):not(.sel):not(.x):is(:active, [data-press]) { transform: none; filter: brightness(0.94); }
   /* A refusal is said by a blink instead of a shake. */
   .tile.shake, .run.shake, .tip.shake, .wells.shake { animation-duration: 280ms !important; }
   @keyframes tShake { 50% { opacity: 0.3; } }
