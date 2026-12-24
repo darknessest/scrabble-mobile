@@ -1,21 +1,10 @@
 import type { AppActions, AppState } from '../app/types';
-import type { Language, RuVariant } from '../core/types';
+import type { Language } from '../core/types';
+import { dictKeyFor } from '../dict/dictionary';
 import { attr, h, icon, show, text } from './dom';
-import { mmss } from './format';
 import type { UiApp } from './index';
+import { createRules } from './rules';
 import type { Scanner } from './scanner';
-
-const MIN_TIMER = 1;
-const MAX_TIMER = 10;
-const MIN_WORD = 2;
-const MAX_WORD = 7;
-
-function stepper(label: string, onStep: (d: number) => void) {
-  const minus = h('button', { 'aria-label': `Less ${label}`, onclick: () => onStep(-1) }, '−');
-  const plus = h('button', { 'aria-label': `More ${label}`, onclick: () => onStep(1) }, '+');
-  const out = h('output');
-  return { el: h('span', { class: 'step', role: 'group', 'aria-label': label }, minus, out, plus), minus, plus, out };
-}
 
 function radio<T extends string>(label: string, cls: string, options: [T, string, string][], onPick: (v: T) => void) {
   const buttons = options.map(([value, caption, aria]) =>
@@ -30,10 +19,6 @@ function radio<T extends string>(label: string, cls: string, options: [T, string
   };
 }
 
-function orow(iconName: 'timer' | 'ruler' | 'book', label: string, ...controls: Node[]) {
-  return h('div', { class: 'orow' }, h('span', { class: 'ol' }, icon(iconName), label), h('span', { class: 'r' }, ...controls));
-}
-
 export interface ScreenView {
   el: HTMLElement;
   update(s: AppState): void;
@@ -41,7 +26,6 @@ export interface ScreenView {
 
 export function createHome(app: UiApp, openJoin: () => void): ScreenView {
   const a = app.actions;
-  const prefs = () => app.getState().prefs;
   // resume strip
   const resumeSummary = h('small');
   const resume = h(
@@ -69,27 +53,8 @@ export function createHome(app: UiApp, openJoin: () => void): ScreenView {
   const mode = (iconName: 'user' | 'host' | 'scan', label: string, onclick: () => void) =>
     h('button', { class: 'mode', onclick }, icon(iconName), label);
 
-  // options
-  const summary = h('span');
-  const timer = stepper('minutes per turn', (d) => {
-    const t = prefs().timer;
-    const min = Math.min(MAX_TIMER, Math.max(MIN_TIMER, Math.round(t.seconds / 60) + d));
-    a.setPrefs({ timer: { ...t, seconds: min * 60 } });
-  });
-  const timerSwitch = h('button', {
-    class: 'sw',
-    role: 'switch',
-    'aria-label': 'Turn timer',
-    onclick: () => a.setPrefs({ timer: { ...prefs().timer, enabled: !prefs().timer.enabled } })
-  });
-  const minWord = stepper('minimum word length', (d) =>
-    a.setPrefs({ minWordLength: Math.min(MAX_WORD, Math.max(MIN_WORD, prefs().minWordLength + d)) })
-  );
-  const variant = radio<RuVariant>('Russian dictionary', 'seg', [['full', 'Full', 'Full'], ['strict', 'Strict', 'Strict']], (ruVariant) =>
-    a.setPrefs({ ruVariant })
-  );
-  const ruRow = orow('book', 'RU words', variant.el);
-  const timerRow = orow('timer', 'Timer', timer.el, timerSwitch);
+  // The rules the next game starts with, always in view: timer, min word and (for RU) the word list. Each pick writes prefs.
+  const rules = createRules({ layout: 'home', tone: 'felt', onChange: (patch) => a.setPrefs(patch) });
 
   const el = h(
     'main',
@@ -101,14 +66,7 @@ export function createHome(app: UiApp, openJoin: () => void): ScreenView {
       resume,
       h('div', { class: 'who' }, ava, name, h('div', { class: 'langwrap' }, lang.el, dictProgress)),
       h('div', { class: 'modes' }, mode('user', 'Solo', () => a.startSolo()), mode('host', 'Host', () => a.host()), mode('scan', 'Join', openJoin)),
-      h(
-        'details',
-        { class: 'opts' },
-        h('summary', {}, icon('sliders'), summary, icon('chev', 'ico chev')),
-        timerRow,
-        orow('ruler', 'Min word', minWord.el),
-        ruRow
-      )
+      rules.el
     )
   );
 
@@ -122,24 +80,11 @@ export function createHome(app: UiApp, openJoin: () => void): ScreenView {
       if (document.activeElement !== name && name.value !== p.name) name.value = p.name;
       lang.set(p.language);
 
-      const dict = s.dicts[p.language === 'en' ? 'en' : p.ruVariant === 'strict' ? 'ru-strict' : 'ru'];
+      const dict = s.dicts[dictKeyFor(p.language, p.ruVariant)];
       show(dictProgress, dict.state === 'downloading');
       dictBar.style.width = `${Math.round((dict.progress ?? 0) * 100)}%`;
 
-      const minutes = Math.round(p.timer.seconds / 60);
-      text(timer.out, String(minutes));
-      timer.minus.disabled = !p.timer.enabled || minutes <= MIN_TIMER;
-      timer.plus.disabled = !p.timer.enabled || minutes >= MAX_TIMER;
-      attr(timerSwitch, 'aria-checked', String(p.timer.enabled));
-      timerRow.classList.toggle('dim', !p.timer.enabled);
-      text(minWord.out, String(p.minWordLength));
-      minWord.minus.disabled = p.minWordLength <= MIN_WORD;
-      minWord.plus.disabled = p.minWordLength >= MAX_WORD;
-      variant.set(p.ruVariant);
-      show(ruRow, p.language === 'ru');
-      const parts = [p.timer.enabled ? mmss(p.timer.seconds * 1000) : 'No timer', `${p.minWordLength}+ letters`];
-      if (p.language === 'ru') parts.push(p.ruVariant === 'strict' ? 'Strict' : 'Full');
-      text(summary, parts.join(' · '));
+      rules.update({ language: p.language, ruVariant: p.ruVariant, minWordLength: p.minWordLength, timer: p.timer }, { edit: true });
     }
   };
 }

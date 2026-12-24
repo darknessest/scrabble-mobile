@@ -10,6 +10,11 @@ import { mountUi } from './ui/index';
 const relayUrl = import.meta.env.VITE_RELAY_URL;
 if (relayUrl) relayToken(); // minted at startup, before any tab can join
 
+// The startup join below passes through endSession's showRoom(null) and back to the same URL, which would drop a sheet's
+// history marker from the entry a reload restored; it is put back so mountUi can adopt that entry (see ui/index.ts).
+const bootHref = location.href;
+const bootState: unknown = history.state;
+
 const app = createApp({
   version: __APP_VERSION__,
   dict: {
@@ -53,16 +58,24 @@ const app = createApp({
     },
     copy: (text) => navigator.clipboard.writeText(text),
     showRoom(room) {
-      if (room) history.replaceState(null, '', joinUrl(room));
-      else if (roomFromLocation()) history.replaceState(null, '', location.pathname);
+      // The same URL keeps the entry's state, so a sheet's history entry keeps its marker through the Menu's Resync.
+      if (room) {
+        const url = joinUrl(room);
+        history.replaceState(new URL(url, location.href).href === location.href ? history.state : null, '', url);
+      } else if (roomFromLocation()) history.replaceState(null, '', location.pathname);
     },
   },
 });
 
-// A join link opened in a tab (or installed app window) that already runs the app only changes the hash.
-addEventListener('hashchange', () => {
+// A join link opened in a tab (or installed app window) that already runs the app only changes the hash. An event the URL has
+// moved on from since is history traversal, never a join: mountUi rewrites a stale overlay entry it steps forward onto to the
+// URL of the entry below before this runs, and a join link's own event always finds its URL current.
+addEventListener('hashchange', (e) => {
+  if (e.newURL !== location.href) return;
   const room = roomFromLocation();
   if (room) app.actions.join(room);
 });
+
+if (bootState !== null && history.state === null && location.href === bootHref) history.replaceState(bootState, '', bootHref);
 
 mountUi(document.getElementById('app')!, app);

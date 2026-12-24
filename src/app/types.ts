@@ -55,6 +55,7 @@ export interface AppState {
     evaluation: Evaluation | null; // live evaluation of placements (null when none)
     exchange: { active: boolean; tileIds: string[] };
     awaitingHost: boolean; // client sent an intent and waits for state/reject
+    rejects: number; // client: host rejections of my current move received so far; only grows (the UI diffs it)
   };
   remoteDraft: DraftTile[] | null;
 
@@ -68,7 +69,7 @@ export interface AppState {
   saved: { exists: boolean; summary: string | null }; // e.g. "Alex 142 · Sam 118"
 
   ui: {
-    sheet: null | 'menu' | 'blank' | 'over';
+    sheet: null | 'menu' | 'blank' | 'over' | 'bag';
     blankFor: { x: number; y: number; tileId: string } | null;
     overDismissed: boolean;
     toasts: Toast[];
@@ -76,8 +77,18 @@ export interface AppState {
 
   diag: { log: string[]; version: string; updateReady: boolean; online: boolean };
 
-  /** Remembered setup choices (persisted in localStorage by the app layer). */
-  prefs: { name: string; language: Language; ruVariant: RuVariant; minWordLength: number; timer: { enabled: boolean; seconds: number } };
+  /** Remembered setup choices and device feedback switches (persisted in localStorage by the app layer). */
+  prefs: {
+    name: string;
+    language: Language;
+    ruVariant: RuVariant;
+    minWordLength: number;
+    timer: { enabled: boolean; seconds: number };
+    sound: boolean;
+    haptics: boolean;
+    /** The '+N' chip flies to the scorer's plaque (off under reduced motion, whatever this says). A device preference only. */
+    scoreFlight: boolean;
+  };
 }
 
 export interface AppActions {
@@ -114,8 +125,18 @@ export interface AppActions {
   confirmExchange(): void;
 
   // session
-  ready(): void;
-  rematch(): void;
+  /**
+   * Authority only. Before the ready countdown (host) or after the game ended (host or solo, before the rematch is agreed):
+   * changes the session's rules and remembers them in prefs. Before start a tile-set change re-deals and a min-word change
+   * patches the rules; any change clears both Ready marks (before start) or the rematch marks (after the end).
+   */
+  setSessionSettings(patch: Partial<SessionSettings>): void;
+  /**
+   * shown: the session.rev and rules this player was shown (the host ignores consent to rules that changed since). A client
+   * sends both, falling back to the current session when omitted; the authority's own Ready and Rematch ignore it.
+   */
+  ready(shown?: { rev: number; settings: SessionSettings }): void;
+  rematch(shown?: { rev: number; settings: SessionSettings }): void;
   reconnect(): void;
 
   // chrome
