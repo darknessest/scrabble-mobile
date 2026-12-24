@@ -25,7 +25,7 @@ const TICK_MS = 250;
 const TICK_FAST_MS = 100;
 const TICK_MAX_MS = 5000;
 /** A ticker this late means that the page was asleep (a hidden tab's timers may be a second late). */
-const SLEPT_MS = 2000;
+const SLEPT_MS = 1200;
 /** A finished word on my board is played by itself with this long left on my clock, so a guest's still reaches the host in time. */
 const BUZZER_MS = 400;
 /** Host: how long after the deadline the guest may still be heard, for a word played at 0:00 over a slow link. */
@@ -37,7 +37,7 @@ const BYE_MS = 250;
 /** The relay keeps an idle room this long: an invite or a finished game older than that has nobody left to meet in it. */
 const ROOM_MS = 30 * 60_000;
 /** A new game waits at most this long for the saved ones to be read: it must not replace one nobody was asked about. */
-const LOAD_MS = 1000;
+const LOAD_MS = 3000;
 /** The link's detail once another tab or window of this device has taken the seat (net/peer.ts). */
 const TAKEN = 'Opened elsewhere';
 const REMOTE_ACTIONS = new Set(['move', 'pass', 'exchange']);
@@ -188,6 +188,7 @@ export function createApp(deps: AppDeps): App {
   let tickTimer: number | null = null;
   let tickFor: number | null = null; // the deadline it waits for
   let tickAt = Infinity; // when it is due
+  let woke = false; // it came after a sleep: when the next one is late too, the timers are slow (a hidden tab), not the page asleep
 
   // ---- state plumbing ----
 
@@ -297,12 +298,13 @@ export function createApp(deps: AppDeps): App {
   const guestsTurn = () => state.role === 'host' && !!game && game.currentPlayer === state.opponent;
 
   /**
-   * Host: this page slept through a part of the guest's turn (a phone in the pocket). I was away for them, so that time is not
-   * theirs: the clock goes on from where the ticker should have found it. Returns whether that was so.
+   * Host: this page slept through a part of the turn (a phone in the pocket). I was away for the guest, whose table waited, so
+   * that time counts for neither of us: the clock goes on from where the ticker should have found it. Returns whether that was so.
    */
   function skipSleep(): boolean {
     const { turnEndsAt } = state.clock;
-    if (turnEndsAt === null || clock.now() - tickAt < SLEPT_MS || !guestsTurn()) return false;
+    if (state.role !== 'host' || turnEndsAt === null || woke || clock.now() - tickAt < SLEPT_MS) return false;
+    woke = true;
     runTurnClock(Math.max(0, turnEndsAt - tickAt));
     return true;
   }
@@ -344,13 +346,14 @@ export function createApp(deps: AppDeps): App {
     tickAt = Infinity;
     if (due === null) return;
     const last = due - clock.now() - 1000;
-    const wait = startsAt !== null ? TICK_MS : Math.min(TICK_MAX_MS, Math.max(TICK_FAST_MS, last));
+    const wait = startsAt !== null ? TICK_MS : woke ? TICK_FAST_MS : Math.min(TICK_MAX_MS, Math.max(TICK_FAST_MS, last));
     tickAt = clock.now() + wait;
     tickTimer = clock.setTimeout(tick, wait);
   }
 
   function tick() {
     tickTimer = null;
+    if (clock.now() - tickAt < SLEPT_MS) woke = false;
     const { startsAt } = state.clock;
     if (isAuthority() && game && startsAt !== null && clock.now() >= startsAt) {
       setClock({ startsAt: null });
@@ -358,6 +361,7 @@ export function createApp(deps: AppDeps): App {
       game = { ...game, currentPlayer: game.players[deps.random() < 0.5 ? 0 : 1] };
       commit({ started: true });
     } else {
+      if (skipSleep()) commit(); // the guest's own copy of the clock ran on
       playAtBuzzer();
       expireTurn();
     }
@@ -598,16 +602,17 @@ export function createApp(deps: AppDeps): App {
     if (state.role !== 'solo' || !s || !state.me || !g.ended || g.ended.reason === 'scoreless_turns') return;
     const key = `${dictKeyFor(s.settings.language, s.settings.ruVariant)}:${s.settings.minWordLength}`;
     const score = g.ended.finalScores[state.me];
-    const previous = state.best[key] ?? null;
+    const known = { ...state.best, ...loadBest(deps.prefs) }; // another tab may have set one
+    const previous = known[key] ?? null;
     if (score <= (previous ?? 0)) return;
-    const best = { ...state.best, [key]: score };
+    const best = { ...known, [key]: score };
     saveBest(deps.prefs, best);
     set({ best, newBest: { previous } });
   }
 
   /** Authority: passes the turn once its clock ran out, even when the ticker has not fired yet (throttled tab). */
   function expireTurn(): boolean {
-    if (skipSleep()) commit(); // the guest's own copy of the clock ran on
+    if (skipSleep()) commit();
     const end = state.clock.turnEndsAt; // null while held
     if (!game || game.ended || !state.session?.started || end === null) return false;
     // The guest's clock runs behind mine by the time a message takes: a word of theirs may be on its way.
@@ -1042,7 +1047,7 @@ export function createApp(deps: AppDeps): App {
       if (!takenOver()) clearSlot(slot);
     } else if (slot) {
       // Another tab is further: that is the game to go back to.
-      const snap = persistNow({ kept: (stored) => saved[slot] === snap && showSaved(slot, stored) });
+      const snap = persistNow({ kept: (stored) => state.role === null && showSaved(slot, stored) });
       showSaved(slot, snap);
     }
     if (bye) sayBye();
@@ -1502,6 +1507,9 @@ export function createApp(deps: AppDeps): App {
   });
   deps.env.onShow(() => {
     hidden = false;
+    // Another tab may have changed the settings or set a record.
+    set({ prefs: loadPrefs(deps.prefs, state.prefs), best: { ...state.best, ...loadBest(deps.prefs) } });
+    prefetchDict();
     if (state.role === 'solo') {
       recheckClock();
       followSolo();

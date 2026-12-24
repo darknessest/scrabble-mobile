@@ -46,10 +46,10 @@ export function enter(box: HTMLElement, first: HTMLElement | null): void {
 let pressed: Element | null = null;
 addEventListener('click', (e) => (pressed = e.target instanceof Element ? e.target.closest('button') : null), true);
 
-/** What has the focus, to give it back later. Safari does not focus a button it taps: then the button pressed last. */
+/** What has the focus, to give it back later. Safari does not focus a button it taps but the screen around it: then the button pressed last. */
 export function focused(): Element | null {
   const at = document.activeElement;
-  return at && at !== document.body ? at : pressed;
+  return at && at !== document.body && !at.matches('.screen') ? at : pressed;
 }
 
 /** An element on its way out: see leaving(). */

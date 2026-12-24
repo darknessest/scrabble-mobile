@@ -36,6 +36,8 @@ const SILENCE_MS = 60_000;
 // While the relay carries the game nothing else tells a sleeping phone or a dead network: both sides say that they are there.
 const BEAT_MS = 5_000;
 const QUIET_MS = 12_000;
+/** A table nobody has touched for this long goes without beats, so that its room at the relay can sleep. */
+const IDLE_MS = 10 * 60_000;
 const RETRY_MAX_MS = 15_000;
 const RELAY_REPLACED = 4000; // close codes set by relay/src/index.ts
 const RELAY_EXPIRED = 4001;
@@ -309,7 +311,7 @@ type Signal =
   | { kind: 'ice'; pc: string; candidate: RTCIceCandidateInit }
   | { kind: 'fallback' }
   | { kind: 'fallback-ack' }
-  /** Every BEAT_MS while the relay carries the game. Older builds neither send it nor mind it. */
+  /** Every BEAT_MS while the relay carries the game, and in answer to one. Older builds neither send it nor mind it. */
   | { kind: 'beat' };
 
 interface RelayMessage {
@@ -351,6 +353,9 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
   let beatTimer: ReturnType<typeof setInterval> | undefined;
   /** When the other side was last heard while it sends beats; null: it has sent none (an older build). */
   let beatAt: number | null = null;
+  let beatSentAt = 0;
+  /** When the last game message went through the relay, in either direction. */
+  let playedAt = 0;
   /** It has not been heard for QUIET_MS, although the relay says that it is there. */
   let quiet = false;
   /** When the first ping went out that the relay has not answered yet. */
@@ -457,6 +462,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     frames = on;
     clearInterval(beatTimer);
     if (on) beatTimer = setInterval(beat, BEAT_MS);
+    playedAt = Date.now();
     beatAt = pingAt = null;
     quiet = false;
   }
@@ -468,10 +474,19 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     pingAt ??= now;
     socket!.send('ping');
     if (!peerPresent) return;
-    sendSignal({ kind: 'beat' });
+    if (!quiet && now - playedAt > IDLE_MS) {
+      if (beatAt !== null) beatAt = now; // the other side falls silent just the same; once the game goes on, silence counts again
+      return;
+    }
+    sendBeat();
     if (beatAt === null || quiet || now - beatAt <= QUIET_MS) return;
     quiet = true;
     refresh();
+  }
+
+  function sendBeat() {
+    beatSentAt = Date.now();
+    sendSignal({ kind: 'beat' });
   }
 
   function reconnectNow() {
@@ -497,8 +512,13 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
         refresh();
       }
     }
-    if (beating) return;
+    if (beating) {
+      // A hidden tab's timers may run only once a minute, but messages still arrive: it answers those.
+      if (frames && Date.now() - beatSentAt >= BEAT_MS) sendBeat();
+      return;
+    }
     if (msg?.t === 'game') {
+      playedAt = Date.now();
       core.receive(msg.data);
     } else if (msg?.t === 'peer') {
       peerPresent = msg.present === true;
@@ -548,6 +568,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
   function sendFrame(data: string): boolean {
     if (!frames || !socketOpen || !peerPresent || (role === 'host' && !framesAcked)) return false;
     socket!.send(JSON.stringify({ t: 'game', data }));
+    playedAt = Date.now();
     return true;
   }
 
@@ -700,6 +721,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     if (signal.kind === 'fallback-ack') {
       if (frames && !framesAcked) {
         framesAcked = true;
+        sendBeat(); // from here on the other side notices when I fall silent
         refresh();
       }
       return;
@@ -748,6 +770,7 @@ export function createRelayLink(options: RelayLinkOptions): PeerLink {
     if (signal.kind === 'fallback') {
       // The ack goes first, so the host is ready for frames before the app's hello arrives as one.
       sendSignal({ kind: 'fallback-ack' });
+      sendBeat();
       if (frames) return;
       // Through 'reconnecting', even if the old channel still looked open: the app then forgets an intent that may have
       // gone out on it, and says hello again once the link is up on frames.

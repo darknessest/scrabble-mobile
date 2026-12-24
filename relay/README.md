@@ -31,6 +31,8 @@ TURN servers if configured (optional, see below), and failing that it carries th
   players stay (alarm every 4 minutes; new ones with under 6 of their 15 minutes left). The host restarts ICE onto renewed
   credentials when its connection runs through TURN: Cloudflare ends relayed sessions whose credential expired. The first
   game frame ends this: the room drops its credentials and stops renewing.
+- While the relay carries a game, both apps send a small signal every 5 seconds, so that each notices a friend who fell silent.
+  It keeps the room awake, so it stops once nobody has played for 10 minutes.
 - The text message `ping` is answered with `pong` without waking the object (keepalive).
 - Limits: text messages only; signals up to 16 KB, game frames up to 256 KB; 100 messages per 10 s per socket. Over a limit,
   the socket is closed (`1009` or `1008`) and the app reconnects.

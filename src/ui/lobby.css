@@ -66,6 +66,7 @@
 }
 /* The friend's long name takes two lines. */
 .gp span.nm { display: grid; align-content: center; line-height: 20px; white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 400px) { .gp span.nm { font-size: 14px; } }
 /* My own name is a borderless field: tap it to edit in place. */
 .gp input.nm {
   padding: 1.5px 2px 0; margin: 0; border: 0; border-bottom: 1.5px dashed rgba(243, 236, 218, 0.35); border-radius: 0; background: none; color: var(--ink);

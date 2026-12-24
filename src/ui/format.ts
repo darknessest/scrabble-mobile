@@ -69,12 +69,12 @@ export function linkOver({ link, pair }: AppState): boolean {
 
 /**
  * What a.reconnect() does, as a button says it: the same room once more, or on the same Wi-Fi a new pair of codes. The spoken name
- * holds the words on the button, for voice control.
+ * begins with the words on the button, for voice control.
  */
 export function relink(s: AppState): { icon: IconName; label: string; aria: string } {
   const friend = nameOf(s, s.opponent);
   if (s.pair.method !== 'manual') return { icon: 'again', label: 'Retry', aria: `Retry. Connect to ${friend} again` };
-  if (s.role === 'host') return { icon: 'host', label: 'New code', aria: `Show ${friend} a new code` };
+  if (s.role === 'host') return { icon: 'host', label: 'New code', aria: `New code for ${friend}` };
   return { icon: 'scan', label: 'Scan code', aria: `Scan code on ${friend}'s phone` };
 }
 

@@ -78,6 +78,10 @@
   .dock > .play[aria-disabled='true'] .ico { display: none; }
   .dock .play.armed::after { bottom: 5px; }
 }
+/* On its side beside a small board, a gold one has no room for the picture either ("Scan code"). */
+@media (min-aspect-ratio: 21/20) and (max-width: 900px) {
+  .dock > .play:not([aria-disabled='true']):not(.off):not(.bad) .ico { display: none; }
+}
 /* The big button does something else now, so its label fades in (exchange mode: its width just changes). */
 .play .fresh { animation: fade 120ms ease-out; }
 

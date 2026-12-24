@@ -8,6 +8,7 @@ import './contrast.css';
 import type { AppActions, AppState } from '../app/types';
 import { createAnnouncer } from './announce';
 import { byKey, focusOn, h, leaving, type Leaving } from './dom';
+import { enableTaps } from './drag';
 import { diffEvents, type UiEvent } from './events';
 import { canFly } from './flight';
 import { handle as fxHandle, setFx } from './fx';
@@ -311,6 +312,7 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
   const exits = Object.fromEntries(Object.entries(screens).map(([name, v]) => [name, leaving(v.el, SCREEN_MS)])) as Record<ScreenName, Leaving>;
   /** Everything that can lie over a screen and hold the focus. */
   const layers = [ready.el, over.el, menu.el, blank.el, unseen.el, scanner.el];
+  enableTaps(...layers);
   /** What a key press goes on with where nothing else has the focus. (The game screen sees to its own.) */
   const entries = { home: () => home.entry(), join: () => join.entry(), pair: () => pair.entry(), game: () => null };
   const wake = createWake(() => app.getState());
@@ -522,13 +524,17 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     if (sheetUp) for (const stage of [ready.el, over.el]) cover(stage, true);
     // What held the focus has closed, and what opened it is gone: the board has it.
     // A key that changed the screen, or took away its own button there, goes on with the first step of what is there now. After a
-    // tap the new screen itself has the focus, so a screen reader starts at its top.
+    // tap the new screen itself has the focus, so a screen reader starts at its top. In a layer whose button went, the layer has it.
     const at = document.activeElement;
-    if (!covered && (!at || at === document.body || at.closest('[inert], [hidden]'))) {
-      const entry = byKey() && (turned || (from && from !== document.body)) ? entries[current]() : null;
-      if (entry) focusOn(entry);
+    if (!at || at === document.body || at.closest('[inert], [hidden]')) {
+      const gone = !!from && from !== document.body; // the button just pressed
+      const entry = !covered && byKey() && (turned || gone) ? entries[current]() : null;
+      if (covered) {
+        const box = gone ? layers.filter((l) => !l.closest('[hidden], [inert], .out')).pop() : null;
+        if (box) focusOn(box.querySelector<HTMLElement>('[role="dialog"]') ?? box);
+      } else if (entry) focusOn(entry);
       else if (held && current === 'game') game.focusBoard();
-      else if (turned && !first) focusOn(screens[current].el);
+      else if ((turned && !first) || (gone && current !== 'game')) focusOn(screens[current].el);
     }
 
     syncHistory(now);

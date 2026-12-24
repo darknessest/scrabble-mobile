@@ -133,13 +133,15 @@ game remembers. `markRematch` builds the next game from `session.settings`.
   returns, a gold lip grows along the ledge, the tiles hop once in order, and the idle Play wears a thin gold ring. A finger on the
   table skips the hop. The friend's pass or swap is said once in a toast. Solo never dims.
 - **Clock**: from 15 s the digits turn light red and beat once a second, and on my own turn the ledge's lip drains with them. It
-  holds, without its caret and with the time that is left, while the friend is away; a phone that sleeps counts as away once the other
-  side has not heard it for some seconds (12 at most), and the host's pocket never costs the guest the turn. Solo holds it until the dictionary is in, while
-  the page is hidden, and when a turn nobody touched runs out, so an idle game never ends itself.
+  holds, without its caret and with the time that is left, while the friend is away; a phone that sleeps counts as away once the
+  other side has not heard it for some seconds (12 at most), and the time a host's phone slept counts for neither player. Solo
+  holds it until the dictionary is in, while the page is hidden, and when a turn nobody touched runs out, so an idle game never
+  ends itself.
 - **At 0:00 a finished word is played**, not lost: with 0.4 s left on my own clock, a word on my board that is complete and in the
   dictionary goes down as if I had tapped Play, also one finished in that last moment. It needs no text: the stamp and the chip
   tell it. An armed Pass does not stop it; a confirmed one, or exchange mode, does. An unfinished, unknown or unchecked word loses
-  the turn as before, and its tiles stay. A guest's word gets a second longer to reach the host, so a slow link does not cost it.
+  the turn as before, and its tiles stay. A guest's word gets a second longer to reach the host, so a slow link does not cost it;
+  the clock stays red at 0:00 meanwhile.
 - **Scoreboard**: in portrait it takes all the height the board leaves and grows with it in three steps (up to 48 px scores and the
   last word of each player); clock, bag and Menu stand on the score's line. The amber face marks the last move only until the next
   turn. After the end a crown stands before the winner's name and the landscape list ends with the leftover tiles.
@@ -227,8 +229,8 @@ a second.
   disarms, and a tap that crosses the clock's zero never passes twice.
 - **Exchange explains itself**: with fewer than 7 tiles in the bag it is dimmed but tappable and says why.
 - **Toasts never sit on the squares in play**: they float in the free felt above the names where there are 48 px of it, else just
-  inside the board's top edge (the bottom one while my own tiles lie at the top), letting taps through. A move error goes away with
-  the next tile or turn, and everything said about a game with that game.
+  inside the board's top edge (the bottom one while my own tiles lie at the top; they move there when I lay one under them),
+  letting taps through. A move error goes away with the next tile or turn, and everything said about a game with that game.
 - **Keep the screen awake** (Screen Wake Lock) while a game is in progress and visible, and while the host shows the invite QR.
   Two-player games hold it while connected; solo releases it after 5 idle minutes and takes it again on the next touch.
 - **Back does what the arrow does**: it closes the camera, a sheet or Join, leaves pairing (to the board of a running game, else
@@ -236,10 +238,10 @@ a second.
   can leave the app; the game is saved.
 - **Your-turn cue in a hidden tab**: title gets a leading "● " and `setAppBadge(1)` in installed apps; cleared on return.
 - **Screen readers** hear moves, turns, drawn tiles, the word in progress, the connection and the last 30 and 10 seconds from one
-  polite live region, and what the second press of an armed button does ("Remove? Press again to delete the saved game"). What lies
-  under a stage or a sheet is `inert`. After a key press focus goes to the first control (on Home to the button used last, on the
-  pair screen to the room code) and comes back to where it was; after a touch no ring appears (typing on a phone's own keyboard is
-  not such a key press).
+  polite live region. The big button's name begins with the words on it, for voice control. They also hear what the second press
+  of an armed button does ("Remove? Press again to delete the saved game"). What lies under a stage or a sheet is `inert`. After a
+  key press focus goes to the first control (on Home to the button used last, on the pair screen to the room code) and comes back
+  to where it was; after a touch no ring appears (typing on a phone's own keyboard is not such a key press).
 - **Text size**: sheets, toasts and Home follow the system's (iOS, up to 1.35×). Board, dock and scoreboard fill the screen as they
   are. **More contrast** and Windows' forced colours have their own rules (`ui/contrast.css`).
 - **App icon and launch**: an ivory A on felt, drawn from `scripts/icon.svg` (see `scripts/README.md`), and launch images in

@@ -48,7 +48,7 @@
 .won .ico { width: 14px; height: 14px; }
 .pad td { padding: 7px 10px; border-bottom: 1px solid var(--rule); font-size: calc(14px * var(--fs, 1)); }
 .pad td b { font-weight: 650; letter-spacing: 0.05em; }
-.pad td span { float: right; color: var(--paper-2); }
+.pad td span { float: right; margin-left: 6px; color: var(--paper-2); }
 .pad td .ico { display: inline-block; vertical-align: -3px; color: var(--paper-2); }
 .pad td .ico + span { float: none; margin-left: 4px; }
 .pad td:first-child, .pad th:first-child { border-right: 2px solid var(--margin); }

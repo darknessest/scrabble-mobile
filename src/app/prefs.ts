@@ -31,11 +31,13 @@ export function sanitizeSettings(raw: unknown): SessionSettings {
   return { language, ruVariant, minWordLength, timer };
 }
 
-export function loadPrefs(store: AppDeps['prefs']): Prefs {
+/** The saved prefs; `now` when there are none, or when storage is blocked. */
+export function loadPrefs(store: AppDeps['prefs'], now: Prefs = sanitizePrefs(null)): Prefs {
   try {
-    return sanitizePrefs(JSON.parse(store.getItem(KEY) ?? 'null'));
+    const saved = store.getItem(KEY);
+    return saved === null ? now : sanitizePrefs(JSON.parse(saved));
   } catch {
-    return sanitizePrefs(null);
+    return now;
   }
 }
 

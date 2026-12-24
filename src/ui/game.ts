@@ -174,7 +174,7 @@ interface PlayContext {
 
 /**
  * What the big dock button shows and does: confirm an armed Pass, results or the friend's rematch, a lost link, waiting, exchange N,
- * a missing dictionary, or Play with the live score.
+ * a missing dictionary, or Play with the live score. Its spoken name begins with the words on it, for voice control.
  */
 function playMode(s: AppState, { armed, look, away, rematch }: PlayContext): PlayMode {
   const v = s.view;
@@ -184,16 +184,16 @@ function playMode(s: AppState, { armed, look, away, rematch }: PlayContext): Pla
   if (armed && v) {
     // This pass would be the last scoreless turn the game allows.
     const ends = v.scorelessTurns + 1 >= 2 * v.players.length;
-    const aria = ends ? 'Confirm pass. This ends the game' : 'Confirm pass';
-    return { act: 'pass', icon: null, label: ends ? 'End game?' : 'Pass?', aria, look: 'armed' };
+    const label = ends ? 'End game?' : 'Pass?';
+    return { act: 'pass', icon: null, label, aria: `${label} Press again${ends ? ' to pass' : ''}`, look: 'armed' };
   }
   if (v?.ended) {
-    if (rematch) return { act: 'rematch', icon: 'again', label: 'Rematch', aria: `${friend} wants a rematch. Play again`, look: 'calling' };
-    return { act: 'results', icon: 'crown', label: 'Results', aria: 'Show results' };
+    if (rematch) return { act: 'rematch', icon: 'again', label: 'Rematch', aria: `Rematch. ${friend} wants one`, look: 'calling' };
+    return { act: 'results', icon: 'crown', label: 'Results', aria: 'Results' };
   }
   const live = !!v && !!s.session?.started;
   if (live && away) {
-    if (s.gone) return { act: 'leave', icon: 'door', label: 'Leave', aria: `${friend} left. Leave the game` };
+    if (s.gone) return { act: 'leave', icon: 'door', label: 'Leave', aria: `Leave. ${friend} left` };
     if (linkOver(s) || away === 'long') return { act: 'link', ...relink(s) };
     return { act: 'none', icon: null, label: friend, aria: `Reconnecting to ${friend}`, spin: true, disabled: true };
   }
@@ -216,9 +216,9 @@ function playMode(s: AppState, { armed, look, away, rematch }: PlayContext): Pla
     }
   }
   if (ev?.ok) return { act: 'play', icon: null, label: 'Play', pts: num(ev.score, true), aria: `Play ${ev.words[0]?.word ?? ''} for ${points(ev.score)}` };
-  const ask = hostDecides(s) ? 'Not in your dictionary. Ask the host' : null;
-  if (look === 'building') return { act: 'play', icon: null, label: 'Play', aria: ask ?? 'Move not valid yet. Show why', off: true };
-  return { act: 'play', icon: 'alert', label: 'Play', aria: ask ?? 'Move not valid. Show why', look: 'bad' };
+  const ask = hostDecides(s) ? 'Play. Not in your dictionary. Ask the host' : null;
+  if (look === 'building') return { act: 'play', icon: null, label: 'Play', aria: ask ?? 'Play. Move not valid yet. Show why', off: true };
+  return { act: 'play', icon: 'alert', label: 'Play', aria: ask ?? 'Play. Move not valid. Show why', look: 'bad' };
 }
 
 const sessionDict = (s: AppState) => dictKeyFor(s.session?.settings.language ?? s.prefs.language, s.session?.settings.ruVariant ?? s.prefs.ruVariant);
@@ -399,8 +399,7 @@ export function createGame(app: GameApp): GameScreen {
     if (performance.now() - roleAt >= ROLE_GUARD) ROLES[role].run();
   }, ' side');
   const dock = h('div', { class: 'dock' }, swap, pass, play, recall, shuffle, more, side);
-  enableTaps(dock);
-  enableTaps(hud);
+  enableTaps(dock, hud);
 
   function setMore(open: boolean): void {
     pop.hidden = !open;
@@ -459,7 +458,7 @@ export function createGame(app: GameApp): GameScreen {
     const timer = window.setTimeout(() => (disarm(), refresh()), ARM_MS);
     armed = { at: performance.now(), timer, turn: turnKey(s), move: s.view?.moveNumber ?? 0 };
     refresh();
-    app.say(`${face(s).aria}. Press again`);
+    app.say(face(s).aria);
   }
   function disarm(): boolean {
     if (!armed) return false;
@@ -999,15 +998,16 @@ export function createGame(app: GameApp): GameScreen {
     attr(mid, 'data-turn', turn);
     attr(mid, 'role', ms === null ? null : 'timer');
     attr(mid, 'aria-label', running ? `${mmss(left)} left` : held && ms !== null ? `${mmss(ms)} left, paused` : null);
-    const low = running && left > 0 && left <= LOW_MS;
+    // At 0:00 the clock stays low and the lip empty until the turn is over: a guest's last word may still be on its way.
+    const low = running && left <= LOW_MS;
     mid.classList.toggle('low', low);
     // The clock ticks once per second over the last ten seconds of my own turn.
     const sec = Math.ceil(left / 1000);
-    if (low && sec !== beatAt && !reduced()) once(clock, 'beat', 600, 'clkBeat');
+    if (low && left > 0 && sec !== beatAt && !reduced()) once(clock, 'beat', 600, 'clkBeat');
     beatAt = low ? sec : 0;
-    const mine = running && left > 0 && live && v.currentPlayer === s.me;
-    rack.drain(mine && low ? ends : null, left);
-    if (mine && sec <= LOW_S) {
+    const mine = running && live && v.currentPlayer === s.me;
+    rack.drain(mine && low ? ends : null, Math.max(0, left));
+    if (mine && left > 0 && sec <= LOW_S) {
       if (sec !== lowAt) {
         lowAt = sec;
         fx('low');

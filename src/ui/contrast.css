@@ -14,6 +14,7 @@
 @media (forced-colors: active) {
   /* The board and the tiles are pictures: their colours are the game. So is what shows its state by a background alone. */
   .board, .rack, .tile, .rt, .fly, .badge, .gain, .lt, .dot, .progress, .dbar, .swi:not(.native), .lang [aria-pressed='true'], .seg [aria-pressed='true'], .cf input { forced-color-adjust: none; }
+  .unseen .lt.none { forced-color-adjust: auto; }
   .play, .ib, .rc, .mode, .ghostbtn, .mini, .pill, .bigbtn, .scanbig, .lang button { border: 1px solid ButtonBorder; }
   /* Fields that show their edge and focus by a shadow, which is gone here. */
   .cf .w, .codein input { border: 1px solid ButtonBorder; }

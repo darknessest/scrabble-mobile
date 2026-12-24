@@ -305,11 +305,11 @@ export function enableDrag(layer: HTMLElement, surfaces: HTMLElement[], hooks: D
 }
 
 /**
- * The buttons of `bar` answer a touch that overlaps another one: browsers make no click of it, so with two thumbs Play would do
+ * The buttons in `bars` answer a touch that overlaps another one: browsers make no click of it, so with two thumbs Play would do
  * nothing. Such a tap runs the button's click as the finger lifts. A finger still on the table then may be about to put down the
  * last letter: it gets TURN_MS to do so first.
  */
-export function enableTaps(bar: HTMLElement): void {
+export function enableTaps(...bars: HTMLElement[]): void {
   const touches = new Map<number, { btn: HTMLElement | null; crowded: boolean }>();
   let waiting: { run: () => void; timer: number } | null = null;
   /** The button that has just answered: a click the browser makes of the same tap after all is ignored. */
@@ -343,20 +343,18 @@ export function enableTaps(bar: HTMLElement): void {
       answered = null;
       if (e.isPrimary) touches.clear(); // the first finger down: whatever is left of earlier ones is stale
       for (const t of touches.values()) t.crowded = true;
-      const btn = e.target instanceof Element && bar.contains(e.target) ? e.target.closest('button') : null;
+      const at = e.target;
+      const btn = at instanceof Element && bars.some((bar) => bar.contains(at)) ? at.closest('button') : null;
       touches.set(e.pointerId, { btn, crowded: touches.size > 0 });
     },
     true
   );
   for (const type of ['pointerup', 'pointercancel'] as const) document.addEventListener(type, end, true);
-  bar.addEventListener(
-    'click',
-    (e) => {
-      if (!answered || !e.isTrusted || e.detail === 0 || performance.now() - answered.at > CLICK_MS) return;
-      if (e.target instanceof Node && answered.btn.contains(e.target)) e.stopPropagation();
-    },
-    true
-  );
+  const click = (e: MouseEvent) => {
+    if (!answered || !e.isTrusted || e.detail === 0 || performance.now() - answered.at > CLICK_MS) return;
+    if (e.target instanceof Node && answered.btn.contains(e.target)) e.stopPropagation();
+  };
+  for (const bar of bars) bar.addEventListener('click', click, true);
 }
 
 function makeFly(layer: HTMLElement, src: DragSource): HTMLElement {
