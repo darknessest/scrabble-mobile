@@ -11,10 +11,19 @@ const INDEX = scoped('index.html');
 self.addEventListener('install', (event) => {
   // No skipWaiting here: an update waits until the page asks for it (SKIP_WAITING). 'no-cache' asks the server about every file, but
   // what the browser holds already (just loaded by the page, or unchanged since the last build) is not downloaded again.
-  event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll([...PRECACHED].map((url) => new Request(url, { cache: 'no-cache' })))),
-  );
+  event.waitUntil(precache());
 });
+
+/** A release that lands meanwhile may answer with its own index.html, whose files are not among these: the browser then tries again. */
+async function precache() {
+  const cache = await caches.open(CACHE);
+  await cache.addAll([...PRECACHED].map((url) => new Request(url, { cache: 'no-cache' })));
+  const page = await (await cache.match(INDEX)).text();
+  const missing = [...page.matchAll(/(?:src|href)="([^"]*\/assets\/[^"]+)"/g)].find(([, path]) => !PRECACHED.has(new URL(path, INDEX).href));
+  if (!missing) return;
+  await caches.delete(CACHE);
+  throw new Error(`${missing[1]} belongs to another build`);
+}
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(

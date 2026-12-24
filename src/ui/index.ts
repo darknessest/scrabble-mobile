@@ -402,6 +402,8 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     },
     true
   );
+  // The focus stays in the results, too.
+  addEventListener('mousedown', (e) => performance.now() <= swallowUntil && e.preventDefault(), true);
   addEventListener(
     'click',
     (e) => {
@@ -524,8 +526,9 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     announcer.update(s, ev);
     for (const view of [ready, over, menu, blank, unseen]) view.update(s);
 
-    // Making a screen inert restyles all of it, every square of the board: what opens over one already there is drawn first.
-    if (covered && !turned && !top.inert) requestAnimationFrame(() => covered && cover(top, true));
+    // Making a screen inert restyles all of it, every square of the board: a sheet over one already there is drawn first. Not so a
+    // stage: the press that brings the results would leave the focus on the square under it.
+    if (covered && !stageUp && !turned && !top.inert) requestAnimationFrame(() => covered && cover(top, true));
     else if (covered) cover(top, true);
     if (sheetUp) for (const stage of [ready.el, over.el]) cover(stage, true);
     // What held the focus has closed, and what opened it is gone: the board has it.

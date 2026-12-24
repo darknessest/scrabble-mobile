@@ -6,7 +6,7 @@ import { alphabet } from '../core/tiles';
 import { buildTrie } from '../core/trie';
 import type { Language } from '../core/types';
 import { idbAtomic, idbDelete, idbGet, LEGACY_DICT_PREFIX } from '../storage/db';
-import { FORMAT, LANGUAGE, loadDict, TEXT_FORMAT, type DictMeta, type StoredDict } from './stored';
+import { graphKey, LANGUAGE, loadDict, metaKey, TEXT_FORMAT, type DictMeta, type StoredDict } from './stored';
 
 /** Bytes of the compressed download received so far; `total` is null when the server sends no Content-Length. */
 export type DictProgress = (loaded: number, total: number | null) => void;
@@ -23,29 +23,29 @@ export async function prepareDict(key: DictKey, onProgress: DictProgress): Promi
   const ready = await loadDict(key).catch(() => null);
   if (ready) return ready;
   const words = (await fromText(key).catch(() => null)) ?? (await fromLegacy(key).catch(() => null)) ?? (await download(key, onProgress));
-  const dict: StoredDict = { format: FORMAT, words: words.size, trie: buildTrie(words, alphabet(LANGUAGE[key])) };
+  const dict: StoredDict = { words: words.size, trie: buildTrie(words, alphabet(LANGUAGE[key])) };
   try {
     await store(key, dict);
   } catch (err) {
-    // The game can still use the list this session; it is made again next time.
+    // A full device: the game can still use the list this session, and it is made again next time.
     console.warn(`[dict] could not store ${key}`, err);
   }
   return dict;
 }
 
-/** Replaces whatever an earlier version kept of this list. */
+/** A text it was made from stays for a while: see KEEP_TEXT_MS in dictionary.ts. */
 function store(key: DictKey, dict: StoredDict): Promise<void> {
-  const meta: DictMeta = { format: FORMAT, words: dict.words, savedAt: Date.now() };
+  const meta: DictMeta = { words: dict.words, savedAt: Date.now() };
   return idbAtomic('dicts', async (s) => {
-    s.put(dict, key);
-    s.put(meta, `${key}:meta`);
     s.delete(LEGACY_DICT_PREFIX + key);
+    s.put(dict, graphKey(key));
+    s.put(meta, metaKey(graphKey(key)));
   });
 }
 
 /** Version 2 of the stored form: the words, one a line. */
 async function fromText(key: DictKey): Promise<Set<string> | null> {
-  const meta = await idbGet<DictMeta>('dicts', `${key}:meta`);
+  const meta = await idbGet<DictMeta>('dicts', metaKey(key));
   const text = meta?.format === TEXT_FORMAT ? await idbGet<unknown>('dicts', key) : null;
   return typeof text === 'string' && text.length > 0 ? new Set(text.split('\n')) : null;
 }

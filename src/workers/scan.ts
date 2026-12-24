@@ -4,16 +4,17 @@ import type { DictKey } from '../app/types';
 import { hasAnyMove } from '../core/movegen';
 import { alphabet } from '../core/tiles';
 import type { Trie } from '../core/trie';
-import type { Board, Language, RuVariant, Tile } from '../core/types';
-import { dictKeyFor, loadDict } from '../dict/stored';
+import type { Board, Language, Tile } from '../core/types';
 
 export interface ScanRequest {
   id: number;
   board: Board;
   racks: Tile[][];
   language: Language;
-  ruVariant: RuVariant;
   minWordLength: number;
+  dict: DictKey;
+  /** The graph of `dict`, with the first request that needs it. */
+  trie: Trie | null;
 }
 
 export type ScanResult = 'stuck' | 'moves' | 'unavailable';
@@ -24,20 +25,14 @@ export interface ScanReply {
 }
 
 // One list at a time: a game uses a single dictionary.
-let cached: { key: DictKey; trie: Trie } | null = null;
+let held: { dict: DictKey; trie: Trie } | null = null;
 
-async function trieFor(key: DictKey): Promise<Trie | null> {
-  if (cached?.key !== key) {
-    const stored = await loadDict(key);
-    cached = stored && { key, trie: stored.trie };
-  }
-  return cached?.trie ?? null;
-}
-
-export async function scan(request: ScanRequest): Promise<ScanResult> {
+export function scan(request: ScanRequest): ScanResult {
   try {
-    const trie = await trieFor(dictKeyFor(request.language, request.ruVariant));
-    if (!trie) return 'unavailable';
+    const { dict } = request;
+    if (request.trie) held = { dict, trie: request.trie };
+    if (held?.dict !== dict) return 'unavailable';
+    const { trie } = held;
     const letters = alphabet(request.language);
     const rules = { minWordLength: request.minWordLength };
     return request.racks.some((rack) => hasAnyMove(request.board, rack, trie, letters, rules)) ? 'moves' : 'stuck';

@@ -75,7 +75,7 @@ export function createToasts(onDismiss: (id: number) => void): ToastsView {
     if (area && box) {
       const top = box.top + box.height * INSET;
       // My tiles, and the word that was turned down: a queue that grows to its full height should leave them in view.
-      const word = [...area.board.querySelectorAll('.tile.pend, .c.bad .tile')].map((t) => t.getBoundingClientRect());
+      const word = [...area.board.querySelectorAll('.full > .tile.pend, .c.bad .tile')].map((t) => t.getBoundingClientRect());
       const above = Math.min(...word.map((r) => r.top)) - top;
       const below = box.bottom - Math.max(...word.map((r) => r.bottom));
       const low = above < CLEAR * SHOWN && below > above;

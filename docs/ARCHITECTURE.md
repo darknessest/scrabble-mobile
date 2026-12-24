@@ -48,14 +48,13 @@ the exports listed below.
 - `trie.ts`: `buildTrie(words, alphabet): Trie` (a word list as a graph in typed arrays; equal endings are stored once),
   `hasWord(trie, word, alphabet)`. `movegen.ts`: `hasAnyMove(board, rack, trie, alphabet, rules): boolean`.
 - `src/workers/endgame.worker.ts` plus `src/app/endgame.ts`: `checkStuck(state, ruVariant): Promise<'stuck' | 'moves' | 'unavailable'>`.
-  Runs only on the host or solo device, only when the bag is empty, once per `sessionId:moveNumber`. It needs a module Worker:
-  without one the answer is `unavailable` and the players end the game by passing. It never runs on the main thread.
+  Runs only on the host or solo device, only when the bag is empty, once per `sessionId:moveNumber`. The page gives the worker its
+  graph with the first request, so nothing depends on what the storage holds. It needs a module Worker: without one the answer is `unavailable` and the players end the game by passing. It never runs on the main thread.
 
 ## Dictionaries and storage (src/dict, src/storage, src/platform)
 
-- `dict/stored.ts`: how a word list is kept in `dicts` (`{key}` = `{ format, words, trie }`, `{key}:meta` = `{ format, words,
-  savedAt }`), `dictKeyFor(language, ruVariant): DictKey`, `loadDict(key)` (IndexedDB only; the endgame worker reads the same
-  record).
+- `dict/stored.ts`: how a word list is kept in `dicts` (`{key}:3` = `{ words, trie }`, `{key}:3:meta` = `{ words, savedAt }`; 3 is
+  the format), `dictKeyFor(language, ruVariant): DictKey`, `loadDict(key)` (IndexedDB only).
 - `dict/dictionary.ts`: `dictStatus(): Promise<Record<DictKey, {ready, words?}>>` (reads the small records only),
   `ensureDict(key, onProgress): Promise<WordList & {size}>`: the stored graph is read in one piece and looked up as it is. When there
   is none, `dict/prepare.ts` makes it in `workers/dict.worker.ts`, off the main thread: from the text or the parked list an earlier
@@ -79,7 +78,7 @@ the exports listed below.
   each kind is kept: of two played at once in two tabs, the one with the last turn. The database can answer a closing page too
   late, so a page that is left (`leaving`) also puts its solo or friend snapshot into `localStorage` (`scrabble.left.*`), which is
   written at once; the next load files it by the same rule, and a later save of that page drops it. `everSaved` says without a
-  read whether this device has ever saved a game: only then Home waits for the saves (at most 100 ms) before it is drawn. A solo
+  read whether this device has ever saved a game: only then Home waits for the saves (at most 250 ms) before it is drawn. A solo
   tab that is looked at again, or whose save gave way, takes over the last turn played in another one (`follow`), so nobody plays
   on from an old board. Loading moves the single `snapshot` of earlier versions, and the previous app's `last-session` record, to
   their slot in the same transaction; a save there that is further in the same game, or another game in which somebody took a turn
@@ -87,7 +86,8 @@ the exports listed below.
 - `platform/sw.ts` + `public/sw.js` (generated precache list via a Vite plugin): `registerServiceWorker(onUpdateReady)`,
   `applyUpdate()`. The whole build, including the worker chunk and the QR libraries, is precached on first load. The install
   starts after the first picture and revalidates each file (`cache: 'no-cache'`), so what the page has just loaded is not
-  downloaded twice. The shell is cache-first. A new version waits until the user applies it (there is no unregister-and-reload
+  downloaded twice; it fails, to be tried again, when `index.html` names files of another build (a release that lands meanwhile).
+  The shell is cache-first. A new version waits until the user applies it (there is no unregister-and-reload
   button); the tab that applies it reloads. The newest previous build's cache is kept and serves same-origin misses, so other tabs
   still on that build keep loading its lazy chunks offline. The iOS launch images (`public/splash/`) and the 512 px icons stay out
   of the precache: they are read only while the app is added to the Home Screen.
@@ -153,7 +153,8 @@ the exports listed below.
   each peer's `toView`, persists the snapshot, and arms the timer and the endgame check. An action that arrives after the
   turn's deadline times the turn out instead (see the buzzer below for the two exceptions). The client sends intents and keeps
   its draft until `state` (moveNumber changed) or `reject` arrives; word errors are left to the host's dictionary, so only
-  geometry and rack errors stay local. Tiles placed while waiting stay through the other player's turn unless one of their
+  geometry and rack errors stay local. A guest's word that comes while the host still reads its list waits for it (`early`), and the
+  turn does not run out meanwhile. Tiles placed while waiting stay through the other player's turn unless one of their
   squares was taken.
 - Saved games: `state.saved` offers the solo game (once a turn was played) and the one with a friend on Home. A finished game
   with a friend stays for 30 minutes, for its results and the rematch. An invite younger than that (and than the last game with a

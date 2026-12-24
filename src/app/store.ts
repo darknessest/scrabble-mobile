@@ -41,7 +41,7 @@ const ROOM_MS = 30 * 60_000;
 /** A new game waits at most this long for the saved ones to be read: it must not replace one nobody was asked about. */
 const LOAD_MS = 3000;
 /** Home waits at most this long for them before it is drawn without. */
-const HOME_MS = 100;
+const HOME_MS = 250;
 /** The link's detail once another tab or window of this device has taken the seat (net/peer.ts). */
 const TAKEN = 'Opened elsewhere';
 const REMOTE_ACTIONS = new Set(['move', 'pass', 'exchange']);
@@ -182,6 +182,7 @@ export function createApp(deps: AppDeps): App {
   let readyOnLoad: DictKey | null = null;
   // Authority: its Rematch, held while the next game's dictionary is not in memory yet; marked once it is in.
   let rematchOnLoad: DictKey | null = null;
+  let early: { intent: ClientIntent; game: GameState } | null = null; // see judgeEarly
   let overShownFor = '';
   let timeoutShownFor = '';
   let toastSeq = 0;
@@ -464,6 +465,8 @@ export function createApp(deps: AppDeps): App {
         words = list;
         judgeLocal();
         recheckClock();
+        judgeEarly();
+        checkEndgame();
         if (readyOnLoad === key && state.me) {
           readyOnLoad = null;
           markReady(state.me);
@@ -477,6 +480,7 @@ export function createApp(deps: AppDeps): App {
         if (readyOnLoad === key) readyOnLoad = null;
         if (rematchOnLoad === key) rematchOnLoad = null;
         setDict(key, { state: 'error' });
+        if (key === wordsKey) judgeEarly();
         log(`dictionary ${key}: ${describe(e)}`);
         toast('Dictionary download failed', 'bad');
       },
@@ -631,7 +635,7 @@ export function createApp(deps: AppDeps): App {
   function expireTurn(): boolean {
     if (skipSleep()) commit();
     const end = state.clock.turnEndsAt; // null while held
-    if (!game || game.ended || !state.session?.started || end === null) return false;
+    if (!game || game.ended || !state.session?.started || end === null || early?.game === game) return false;
     // The guest's clock runs behind mine by the time a message takes: a word of theirs may be on its way.
     if (clock.now() < end + (guestsTurn() ? LATE_MS : 0)) return false;
     if (state.role === 'solo' && !touched) {
@@ -661,7 +665,7 @@ export function createApp(deps: AppDeps): App {
   function checkEndgame() {
     const g = game;
     const s = state.session;
-    if (!g || !s || g.ended || g.bag.length > 0) return;
+    if (!g || !s || g.ended || g.bag.length > 0 || !words) return; // asked again when the words are in
     // checkStuck answers once per sessionId:moveNumber; repeated calls share that answer.
     deps.checkStuck(g, s.settings.ruVariant).then(
       (result) => {
@@ -1004,7 +1008,15 @@ export function createApp(deps: AppDeps): App {
     // A late action is rejected for its own move number: the client already got the timed-out state and ignores it.
     const moveNumber = game.moveNumber;
     const result = act(opponent, intent.action);
-    if (!result.ok) send({ t: 'reject', error: result.error, word: result.word, moveNumber });
+    if (result.ok) return;
+    if (result.error === 'no_dictionary' && wordsKey && state.dicts[wordsKey].state === 'ready') early = { intent, game };
+    else send({ t: 'reject', error: result.error, word: result.word, moveNumber });
+  }
+
+  /** The list is on this device but was still being read when a word of the guest's came: it is judged now, as if it came now. */
+  function judgeEarly() {
+    if (early && early.game === game) onIntent(early.intent);
+    early = null;
   }
 
   function onDraft(tiles: unknown, moveNumber: number) {

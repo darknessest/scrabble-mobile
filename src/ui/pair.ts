@@ -15,6 +15,8 @@ const EMPTY_MS = 700;
 const CHANGE_MS = 6000;
 /** A relay out of reach for this long counts as no internet (a blip reconnects within a second or two). */
 const DOWN_MS = 5000;
+/** The code is tried again when the library that draws it did not load. */
+const QR_RETRY_MS = 2000;
 
 type Action = 'retry' | 'change' | 'scan' | 'host';
 /** The status line under the code, and the step it offers. */
@@ -175,13 +177,19 @@ export function createPair(app: UiApp, scanner: Scanner, changeCode: (code: stri
     img.removeAttribute('src');
     paintQr();
     if (!value) return;
+    drawQr(value);
+  }
+  function drawQr(value: string): void {
     qrDataUrl(value).then(
       (url) => {
         if (qrText === value) img.src = url;
       },
-      () => {
-        if (qrText === value) qrText = ''; // its library did not load: the next update tries again
-      }
+      () =>
+        window.setTimeout(() => {
+          if (qrText !== value) return;
+          if (el.hidden) qrText = ''; // drawn when it is wanted again
+          else drawQr(value);
+        }, QR_RETRY_MS)
     );
   }
 

@@ -46,16 +46,17 @@ The output is a JSON array of `{ word, pos?, plural?, forms? }` entries, the for
   compressed bytes. Word, plural, base and forms are flattened to uppercase, and only words of 2–15 letters from the alphabet
   are kept (EN `A–Z`; RU the 33 letters `А–Я` plus `Ё`, with Ё distinct from Е). The words then become a graph
   (`core/trie.ts`): typed arrays in which words share their beginnings and their endings.
-- Storage (`stored.ts`): IndexedDB `scrabble-pwa`, store `dicts`. `{key}` holds `{ format: 3, words, trie }` and `{key}:meta`
-  holds `{ format, words, savedAt }`, the only thing `dictStatus()` reads. Both are written in one transaction. A failed or partial
+- Storage (`stored.ts`): IndexedDB `scrabble-pwa`, store `dicts`. `{key}:3` holds `{ words, trie }` and `{key}:3:meta` holds
+  `{ words, savedAt }`, the only thing `dictStatus()` reads. Both are written in one transaction. A failed or partial
   download is never stored, and there are no fallback word lists. The graph's bits follow the order of the tile sets in
-  `core/tiles.ts`: a change there needs a new format number.
-- Upgrades: format 2 kept the words as one newline-joined string; it is converted when the list is first needed, without a
-  download. So are the dictionaries of the previous app (IndexedDB version 3), which the database upgrade parks as
-  `legacy:{key}`; its plain-text fallback lists are dropped. An older version of the app that is opened again finds a format it
-  does not know and downloads its own copy.
+  `core/tiles.ts`: a change there needs a new format number (the 3), and with it a new key.
+- Upgrades: format 2 kept the words as one newline-joined string under the plain `{key}`; it is converted when the list is first
+  needed, without a download. The text stays beside the graph for a week, for windows of the version before that are still open and
+  for a release that is taken back; an older version opened after that downloads its own copy. On a full device the graph cannot be
+  stored: it is then made again at every start. The dictionaries of the previous app (IndexedDB version 3) are converted in the
+  same way; the database upgrade parks them as `legacy:{key}`, without the plain-text fallback lists.
 - Memory: the graph itself is what `has()` walks, so a list costs its arrays and nothing on the JavaScript heap. The endgame
-  worker reads the same record and scans the same graph.
+  worker gets a copy from the page when the bag is empty.
 
 Starting a solo game with the list already on the device, in Chromium slowed down four times (about a mid-range phone):
 
