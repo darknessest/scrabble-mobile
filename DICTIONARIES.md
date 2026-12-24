@@ -36,33 +36,34 @@ feature branch push, because it publishes to the shared `assets` branch.
 
 The output is a JSON array of `{ word, pos?, plural?, forms? }` entries, the format earlier app versions also read.
 
-## In the app (`src/dict/dictionary.ts`)
+## In the app (`src/dict`)
 
 - Source: `${VITE_DICT_BASE}/{key}.json.gz`. By default this is
   `https://raw.githubusercontent.com/${VITE_GITHUB_REPO || 'darknessest/scrabble-mobile'}/assets/dicts`. The Pages
   build sets `VITE_GITHUB_REPO` from `GITHUB_REPOSITORY`. `npm run dev` downloads the three files into `.dev-assets/dicts`
   once and serves them at `/dev-dicts`.
-- Download: streamed through `DecompressionStream('gzip')`, with progress reported in compressed bytes. Word, plural,
-  base and forms are flattened to uppercase, and only words of 2–15 letters from the alphabet are kept (EN `A–Z`; RU the
-  33 letters `А–Я` plus `Ё`, with Ё distinct from Е).
-- Storage: IndexedDB `scrabble-pwa`, store `dicts`. `{key}` holds one newline-joined string and `{key}:meta` holds
-  `{ format: 2, words, savedAt }`. The metadata is written last and is the only thing `dictStatus()` reads. A different
-  `format` counts as missing, so a format change forces a fresh download. A failed or partial download is never stored,
-  and there are no fallback word lists.
-- Upgrade from the previous app (IndexedDB version 3): its downloaded dictionaries (`en`, `ru`, `ru-strict` entry
-  arrays) are parked as `legacy:{key}` and converted to this format on first read, so a first run offline keeps them.
-  Its plain-text fallback lists are dropped. If carrying them breaks the upgrade, the database opens without them.
-- Memory: one `Set` per language at most. Concurrent `ensureDict` calls share one load. The endgame worker reads the
-  same IndexedDB entry through `loadWordArray`.
+- Download (`prepare.ts`, in a worker of its own): streamed through `DecompressionStream('gzip')`, with progress reported in
+  compressed bytes. Word, plural, base and forms are flattened to uppercase, and only words of 2–15 letters from the alphabet
+  are kept (EN `A–Z`; RU the 33 letters `А–Я` plus `Ё`, with Ё distinct from Е). The words then become a graph
+  (`core/trie.ts`): typed arrays in which words share their beginnings and their endings.
+- Storage (`stored.ts`): IndexedDB `scrabble-pwa`, store `dicts`. `{key}:3` holds `{ words, trie }` and `{key}:3:meta` holds
+  `{ words, savedAt }`, the only thing `dictStatus()` reads. Both are written in one transaction. A failed or partial
+  download is never stored, and there are no fallback word lists. The graph's bits follow the order of the tile sets in
+  `core/tiles.ts`: a change there needs a new format number (the 3), and with it a new key.
+- Upgrades: format 2 kept the words as one newline-joined string under the plain `{key}`; it is converted when the list is first
+  needed, without a download. The text stays beside the graph for a week, for windows of the version before that are still open and
+  for a release that is taken back; an older version opened after that downloads its own copy. On a full device the graph cannot be
+  stored: it is then made again at every start. The dictionaries of the previous app (IndexedDB version 3) are converted in the
+  same way; the database upgrade parks them as `legacy:{key}`, without the plain-text fallback lists.
+- Memory: the graph itself is what `has()` walks, so a list costs its arrays and nothing on the JavaScript heap. The endgame
+  worker gets a copy from the page when the bag is empty.
 
-Load time from the stored form, measured in Node on an Apple Silicon Mac with the currently published files (median of
-9 runs):
+Starting a solo game with the list already on the device, in Chromium slowed down four times (about a mid-range phone):
 
-| Key         | Old: `JSON.parse` + Set | New: `split('\n')` + Set |
-| ----------- | ----------------------- | ------------------------ |
-| `en`        | 78 ms                   | 42 ms                    |
-| `ru`        | 200 ms                  | 91 ms                    |
-| `ru-strict` | 30 ms                   | 16 ms                    |
+| Key  | Set of strings (format 2)                      | Graph (format 3)            |
+| ---- | ---------------------------------------------- | --------------------------- |
+| `en` | 790 ms, 618 ms of it in one task; 11 MB heap   | 210 ms; 2.1 MB of arrays    |
+| `ru` | 1,890 ms, 1,621 ms of it in one task; 27 MB    | 180 ms; 1.5 MB of arrays    |
 
 ## Licences
 

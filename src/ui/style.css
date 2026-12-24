@@ -171,7 +171,13 @@ svg { display: block; }
   position: relative; min-width: 0; min-height: 0; background: var(--sq); border-radius: max(1px, 0.35cqw); display: grid; place-items: center;
   font-size: 2.05cqw; font-weight: 800; letter-spacing: 0.02em; line-height: 1; color: transparent; cursor: default;
 }
-.armed .c:not(.full) { cursor: pointer; }
+/* Only where there is a pointer to see: on a phone, picking up a tile and putting it down would restyle all 225 squares for it. */
+@media (any-hover: hover) {
+  .armed .c:not(.full) { cursor: pointer; }
+}
+/* Looks like auto, as nothing in an empty square reaches out of it. But Chromium lays the board out afresh when auto turns into the 3 of
+   a drop target (below), with every square a dragged tile crosses. */
+.c:not(.full, .cur) { z-index: 0; }
 .c:focus-visible { outline-offset: 0; z-index: 3; box-shadow: none; }
 .rt:focus-visible { outline-offset: 0; }
 .c:focus-visible::after, .rt:focus-visible::after { content: ''; position: absolute; inset: -4px; z-index: 6; border: 2px solid var(--gold-ink); border-radius: 4px; pointer-events: none; }
@@ -210,14 +216,15 @@ svg { display: block; }
 }
 .tile.bl b { color: var(--blank-ink); }
 .tile.last { background: linear-gradient(var(--last), var(--last-2)); box-shadow: inset 0 0 0 max(1.5px, 0.3cqw) var(--last-ring), 0 0.15cqw 0.35cqw rgba(60, 35, 10, 0.35); }
-/* My word in progress. Gold means "being placed", green "checked and fine", red "does not count" (data-word: see WordLook). */
+/* My word in progress. Gold means "being placed", green "checked and fine", red "does not count" (data-word: see WordLook).
+   .pend comes first there: when data-word changes, Chromium restyles all that has the first class named, and every square has a .tile. */
 .tile.pend {
   --ring: var(--gold);
   z-index: 2; transform: translateY(-0.25cqw); touch-action: none; cursor: grab;
   box-shadow: 0 0 0 max(2px, 0.38cqw) var(--ring), inset 0 calc(-1 * max(1.5px, 0.35cqw)) 0 var(--tile-edge), 0 0.5cqw 0.9cqw rgba(0, 0, 0, 0.35);
 }
-[data-word='ok'] .tile.pend { --ring: var(--ok); }
-[data-word='refused'] .tile.pend { --ring: var(--bad); }
+[data-word='ok'] .pend.tile { --ring: var(--ok); }
+[data-word='refused'] .pend.tile { --ring: var(--bad); }
 /* A word the dictionary does not know: every tile of it, committed ones too, keeps its own face inside the red ring. */
 .c.bad .tile { z-index: 2; outline: max(2px, 0.38cqw) solid var(--bad); }
 .tile.ghost {
@@ -287,6 +294,7 @@ svg { display: block; }
 .fly {
   --ring: var(--gold);
   position: fixed; z-index: 50; left: 0; top: 0; pointer-events: none; transition: scale 0.12s var(--ease-out);
+  will-change: opacity; /* a layer of its own, or each move repaints the board under it (opacity, as translate would blur it) */
   box-shadow: 0 0 0 3px var(--ring), 0 0 0 4px rgba(0, 0, 0, 0.35), inset 0 -3px 0 var(--tile-edge), 0 12px 22px rgba(0, 0, 0, 0.45);
 }
 .fly[data-sq='tw'] { --ring: var(--tw); }
@@ -436,7 +444,7 @@ svg { display: block; }
   .play:not(:disabled):not([aria-disabled='true']):not(.off):hover { filter: brightness(1.06); }
   .rt:not(.well):not([data-drop]):hover { transform: translateY(-3px); }
   .rt.sel:hover, .rt.x:hover { transform: translateY(-8px); }
-  .armed .c:not(.full):hover { box-shadow: inset 0 0 0 max(2px, 0.4cqw) var(--gold); }
+  .armed .c:not(.full):hover { cursor: pointer; box-shadow: inset 0 0 0 max(2px, 0.4cqw) var(--gold); }
   .more > .pop button:hover { background: rgba(243, 236, 218, 0.1); }
 }
 

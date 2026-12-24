@@ -1,6 +1,7 @@
 // Motion helpers shared by the views. Durations come from T, so sound (fx) can schedule clacks on the same grid.
 // Everything here animates transform/opacity only and degrades to "show the end state" when WAAPI or motion is unavailable.
 
+import { text } from './dom';
 import { num } from './format';
 
 export const T = {
@@ -159,7 +160,7 @@ export function countTo(el: Element, from: number, to: number, ms = 380, onDone?
     // Started from an animation event, the first frame's timestamp can precede `start` (it is the frame's own start time).
     const p = Math.min(1, Math.max(0, (now - start) / ms));
     const eased = 1 - (1 - p) ** 3;
-    el.textContent = num(Math.round(from + (to - from) * eased));
+    text(el, num(Math.round(from + (to - from) * eased))); // the last frames mostly round to the same number
     if (p < 1) raf = requestAnimationFrame(step);
     else onDone?.();
   });

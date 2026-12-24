@@ -1,7 +1,7 @@
 import { NAME_MAX } from '../app/types';
 import type { AppActions, AppState, DictKey, ShownRules } from '../app/types';
 import type { EndReason, GameView, HistoryEntry, PlayerId } from '../core/types';
-import { dictKeyFor } from '../dict/dictionary';
+import { dictKeyFor } from '../dict/stored';
 import { attr, enter, focusOn, h, icon, leaving, list, setIcon, show, text } from './dom';
 import { linkOver, mmss, nameOf, num, points, relink, seats } from './format';
 import { fx } from './fx';

@@ -27,6 +27,7 @@ export interface UiApp {
   getState(): AppState;
   actions: AppActions;
   subscribe(fn: (s: AppState) => void): () => void;
+  drawable: Promise<unknown>;
 }
 
 /** Marks the history entry pushed while anything but plain Home is open, so Back does what the arrow does instead of leaving the app. */
@@ -275,7 +276,7 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     // The results are open already while they are held back.
     openSheet: (sheet) => (sheet === 'over' && hold ? endHold() : raw.openSheet(sheet))
   };
-  const ui: UiApp = { getState: () => app.getState(), actions: a, subscribe: (fn) => app.subscribe(fn) };
+  const ui: UiApp = { ...app, actions: a };
 
   const scanner = createScanner(() => app.getState().prefs.haptics, () => render(app.getState()));
   /** Opens the Join screen, with a code to correct when there is one. */
@@ -401,6 +402,8 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     },
     true
   );
+  // The focus stays in the results, too.
+  addEventListener('mousedown', (e) => performance.now() <= swallowUntil && e.preventDefault(), true);
   addEventListener(
     'click',
     (e) => {
@@ -475,6 +478,9 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     if (!el.classList.contains('out')) el.inert = on;
   };
 
+  /** Something lies over the screen on show. */
+  let covered = false;
+
   function render(now: AppState): void {
     // The camera belongs to the screen that opened it, and that is about to go. (Closing it renders again.)
     if (scanner.isOpen() && screenOf(now) !== shown) return scanner.close();
@@ -507,7 +513,7 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     const results = s.ui.sheet === 'over' && !!s.view?.ended;
     const stageUp = gated || results;
     game.el.classList.toggle('behind', results);
-    const covered = sheetUp || stageUp || scanner.isOpen();
+    covered = sheetUp || stageUp || scanner.isOpen();
     const held = layers.some((l) => l.contains(document.activeElement));
     showScreen(current);
     const top = screens[current].el;
@@ -520,7 +526,10 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
     announcer.update(s, ev);
     for (const view of [ready, over, menu, blank, unseen]) view.update(s);
 
-    if (covered) cover(top, true);
+    // Making a screen inert restyles all of it, every square of the board: a sheet over one already there is drawn first. Not so a
+    // stage: the press that brings the results would leave the focus on the square under it.
+    if (covered && !stageUp && !turned && !top.inert) requestAnimationFrame(() => covered && cover(top, true));
+    else if (covered) cover(top, true);
     if (sheetUp) for (const stage of [ready.el, over.el]) cover(stage, true);
     // What held the focus has closed, and what opened it is gone: the board has it.
     // A key that changed the screen, or took away its own button there, goes on with the first step of what is there now. After a
@@ -614,6 +623,8 @@ export function mountUi(root: HTMLElement, app: UiApp): void {
   // iOS applies :active styles only to pages that listen for touches.
   document.addEventListener('touchstart', () => undefined, { passive: true });
 
-  app.subscribe(render);
-  render(app.getState());
+  void app.drawable.then(() => {
+    app.subscribe(render);
+    render(app.getState());
+  });
 }

@@ -3,7 +3,7 @@
 
 import type { AppState } from '../app/types';
 import { errorText } from '../app/errors';
-import { dictKeyFor } from '../dict/dictionary';
+import { dictKeyFor } from '../dict/stored';
 import { h } from './dom';
 import type { UiEvent } from './events';
 import { nameOf, points, tileCount } from './format';

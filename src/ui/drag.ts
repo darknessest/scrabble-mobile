@@ -189,9 +189,10 @@ export function enableDrag(layer: HTMLElement, surfaces: HTMLElement[], hooks: D
       const cx = e.clientX;
       const cy = level(e);
       const over = !!board && outside(board, cx, cy) === 0;
+      // It measures the page, so it comes before the tile is moved: the browser then lays out once a frame, not twice.
+      const next = hooks.hit(cx, cy, src!);
       pose = { x: cx - size / 2, y: cy - size / 2, k: over ? small : LIFT };
       setPose(fly, pose);
-      const next = hooks.hit(cx, cy, src!);
       if (next?.el !== target?.el) {
         if (target) delete target.el.dataset.drop;
         if (next) next.el.dataset.drop = '';

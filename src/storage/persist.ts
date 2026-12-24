@@ -101,6 +101,23 @@ function setLeft(slot: SavedSlot, snapshot: Snapshot | null): void {
   }
 }
 
+/** localStorage: this device has saved a game before, so there may be one now. */
+const SAVED_KEY = 'scrabble.saved';
+export function everSaved(): boolean {
+  try {
+    return localStorage.getItem(SAVED_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+function noteSaved(): void {
+  try {
+    localStorage.setItem(SAVED_KEY, '1');
+  } catch {
+    // no storage: Home is drawn without waiting
+  }
+}
+
 /**
  * Files the snapshot under its slot, unless a newer save by another page is there (see outranks): it never writes without looking.
  * Resolves with what the slot holds then. `leaving`: the page may be closing.
@@ -121,6 +138,7 @@ export async function saveSnapshot(snapshot: Snapshot, leaving = false): Promise
     return snapshot;
   });
   if (kept !== snapshot) return kept;
+  noteSaved();
   // It landed, so what this page left behind before is out of date: it must not come back once the game is removed.
   const left = leftIn(slot);
   if (left && left.page === snapshot.page && left.savedAt <= snapshot.savedAt) setLeft(slot, null);
@@ -139,7 +157,10 @@ async function dropInviteOf(started: Snapshot): Promise<void> {
 export const inviteOf = (invite: Snapshot, started: Snapshot | null): boolean =>
   !!started && (invite.session.id === started.session.id || (invite.room !== null && invite.room === started.room));
 
-export async function loadSnapshots(): Promise<SavedSlots> {
+/** Resolves as soon as the slots are read. What is moved on the way commits after that, and may fail without a loss. */
+export const loadSnapshots = () => new Promise<SavedSlots>((resolve, reject) => void readSlots(resolve).then(resolve, reject));
+
+async function readSlots(known: (slots: SavedSlots) => void): Promise<SavedSlots> {
   let slots: SavedSlots | null = null;
   const left = (['solo', 'friend'] as const).map((slot) => ({ slot, snap: leftIn(slot) }));
   try {
@@ -169,6 +190,7 @@ export async function loadSnapshots(): Promise<SavedSlots> {
       const oldSnap = usable(old);
       if (oldSnap) move(oldSnap, OLD_KEY);
       if (legacy !== undefined) move(migrateLegacySession(legacy), LEGACY_SESSION_KEY);
+      known(found);
     });
     for (const { slot, snap } of left) if (snap && leftIn(slot)?.savedAt === snap.savedAt) setLeft(slot, null);
   } catch (e) {

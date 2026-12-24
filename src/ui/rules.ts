@@ -4,7 +4,7 @@
 // zooming. A chip whose select has focus is never re-rendered, so an incoming state cannot close an open picker.
 
 import type { DictState, SessionSettings } from '../app/types';
-import { dictKeyFor } from '../dict/dictionary';
+import { dictKeyFor } from '../dict/stored';
 import { attr, h, icon, show, text } from './dom';
 import { mmss } from './format';
 import type { IconName } from './icons';

@@ -3,7 +3,7 @@
    translate / scale properties so the existing transforms keep working. */
 
 /* ---- sheets: they slide the whole way, in and out; one that is turned round on the way goes on from where it is (--from) ---- */
-.sheet.in { animation: up 320ms var(--slide); --slide: cubic-bezier(0.32, 0.72, 0, 1); }
+.sheet.in { animation: up 320ms cubic-bezier(0.32, 0.72, 0, 1); }
 @keyframes up { from { translate: 0 var(--from, 100%); } }
 @keyframes side { from { translate: var(--from, 100%) 0; } }
 @keyframes dim { from { opacity: var(--from, 0); } }

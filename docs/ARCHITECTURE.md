@@ -4,7 +4,7 @@ Offline-first PWA for the crossword tile game: solo, or two players over WebRTC.
 
 ```
 src/
-  core/        pure rules: types, tiles, board, rules, movegen          (no DOM, no IO)
+  core/        pure rules: types, tiles, board, rules, trie, movegen    (no DOM, no IO)
   workers/     endgame.worker.ts: "can anybody still move?" scan
   dict/        dictionary download, storage, lookup
   storage/     IndexedDB access + game snapshot persistence
@@ -45,26 +45,26 @@ the exports listed below.
   - `endNoMoves(state): GameState`: end with `no_moves` (the host calls it after the worker reports that nobody can move); same
     adjustment as scoreless.
   - `toView(state, viewer): GameView`: redacts the bag (count only) and every other rack (count only).
-- `movegen.ts`: `buildTrie(words, alphabet): Trie` (compact typed arrays), `hasAnyMove(board, rack, trie, alphabet, rules): boolean`.
-  Same rules as `evaluate` (min length on the main word only, cross words of at least 2), blanks as wildcards. One row search, run on
-  the board and on its transpose.
+- `trie.ts`: `buildTrie(words, alphabet): Trie` (a word list as a graph in typed arrays; equal endings are stored once),
+  `hasWord(trie, word, alphabet)`. `movegen.ts`: `hasAnyMove(board, rack, trie, alphabet, rules): boolean`.
 - `src/workers/endgame.worker.ts` plus `src/app/endgame.ts`: `checkStuck(state, ruVariant): Promise<'stuck' | 'moves' | 'unavailable'>`.
-  Runs only on the host or solo device, only when the bag is empty, once per `sessionId:moveNumber`. It needs a module Worker:
-  without one the answer is `unavailable` and the players end the game by passing. It never runs on the main thread.
+  Runs only on the host or solo device, only when the bag is empty, once per `sessionId:moveNumber`. The page gives the worker its
+  graph with the first request, so nothing depends on what the storage holds. It needs a module Worker: without one the answer is `unavailable` and the players end the game by passing. It never runs on the main thread.
 
 ## Dictionaries and storage (src/dict, src/storage, src/platform)
 
-- `dict/dictionary.ts`: `dictKeyFor(language, ruVariant): DictKey`, `dictStatus(): Promise<Record<DictKey, {ready, words?}>>`
-  (metadata only, never parses the word data), `ensureDict(key, onProgress?): Promise<WordList & { size }>` (IndexedDB first, then
-  download; concurrent calls share one in-flight promise; at most one key in memory per language), `loadWordArray(key):
-  Promise<string[] | null>` (IndexedDB only, used by the worker). Downloaded `*.json.gz` sources are flattened
-  to an uppercase, newline-joined word list (2–15 letters, alphabet letters only) and stored as one string with a format version, so
-  a format change forces a fresh download. A failed download is never stored; there are no tiny fallback word lists.
-- `storage/db.ts`: a small IndexedDB wrapper (`idbGet`, `idbPut`, `idbDelete`, and `idbAtomic` for several steps in one
+- `dict/stored.ts`: how a word list is kept in `dicts` (`{key}:3` = `{ words, trie }`, `{key}:3:meta` = `{ words, savedAt }`; 3 is
+  the format), `dictKeyFor(language, ruVariant): DictKey`, `loadDict(key)` (IndexedDB only).
+- `dict/dictionary.ts`: `dictStatus(): Promise<Record<DictKey, {ready, words?}>>` (reads the small records only),
+  `ensureDict(key, onProgress): Promise<WordList & {size}>`: the stored graph is read in one piece and looked up as it is. When there
+  is none, `dict/prepare.ts` makes it in `workers/dict.worker.ts`, off the main thread: from the text or the parked list an earlier
+  version left, else from the gzipped entry list (streamed, with progress). A failed download is never stored; there are no
+  fallback word lists.
+- `storage/db.ts`: a small IndexedDB wrapper (`idbGet`, `idbHas`, `idbDelete`, and `idbAtomic` for several steps in one
   transaction). A blocked upgrade is not fatal. The upgrade from
   the previous app parks its `last-session` record in `kv` and its downloaded dictionaries as `legacy:{key}` in `dicts`; if
-  carrying the dictionaries aborts the upgrade, it retries without them. `dict/dictionary.ts` converts a parked dictionary on
-  first read.
+  carrying the dictionaries aborts the upgrade, it retries without them. `dict/prepare.ts` converts a parked dictionary when
+  it is first needed.
 - `storage/persist.ts`: `Snapshot { schema: 4, savedAt, role, me, session, game | null, view | null, room | null, turnMsLeft,
   placements?, rackOrder?, page?, since?, method? }` (the optional fields came later; older builds ignore them), kept under three
   keys that never replace each other: `snapshot:solo`, `snapshot:friend` (a started two-player game, host or client) and
@@ -75,18 +75,22 @@ the exports listed below.
   a window left open passes its turns by itself), or, when both have played this turn, the one saved first; for a guest's copy it
   is the host's whole game. Of two games of a kind it is the one played on or taken up last (`since`; a time still to come, from a
   clock that was put back, counts as long ago). An unfinished solo game stays until a new hand has its first turn. So one game of
-  each kind is kept: of two played at once in two tabs, the one with the last turn.
-  The database can answer a closing page too late, so a page that is left (`leaving`) also puts its solo or friend snapshot into
-  `localStorage` (`scrabble.left.*`), which is written at once; the next load files it by the same rule, and a later save of that
-  page drops it. A solo tab that is looked at again, or whose save gave way, takes over the last turn played in another one
-  (`follow`), so nobody plays on from an old board. Loading moves the single `snapshot` of earlier versions, and the previous
-  app's `last-session` record, to their slot in the same transaction; a save there that is further in the same game, or another
-  game in which somebody took a turn later, wins. `clearSnapshot` can name the session it means.
-- `platform/sw.ts` + `public/sw.js` (generated precache list via a Vite plugin): `registerServiceWorker(onUpdateReady)`, `applyUpdate()`.
-  The whole build, including the worker chunk, is precached on first load. The shell is cache-first. A new version waits until the
-  user applies it (there is no unregister-and-reload button); the tab that applies it reloads. The newest previous build's cache
-  is kept and serves same-origin misses, so other tabs still on that build keep loading its lazy chunks offline. The iOS launch
-  images (`public/splash/`) stay out of the precache: they are read only while the app is added to the Home Screen.
+  each kind is kept: of two played at once in two tabs, the one with the last turn. The database can answer a closing page too
+  late, so a page that is left (`leaving`) also puts its solo or friend snapshot into `localStorage` (`scrabble.left.*`), which is
+  written at once; the next load files it by the same rule, and a later save of that page drops it. `everSaved` says without a
+  read whether this device has ever saved a game: only then Home waits for the saves (at most 250 ms) before it is drawn. A solo
+  tab that is looked at again, or whose save gave way, takes over the last turn played in another one (`follow`), so nobody plays
+  on from an old board. Loading moves the single `snapshot` of earlier versions, and the previous app's `last-session` record, to
+  their slot in the same transaction; a save there that is further in the same game, or another game in which somebody took a turn
+  later, wins. `clearSnapshot` can name the session it means.
+- `platform/sw.ts` + `public/sw.js` (generated precache list via a Vite plugin): `registerServiceWorker(onUpdateReady)`,
+  `applyUpdate()`. The whole build, including the worker chunk and the QR libraries, is precached on first load. The install
+  starts after the first picture and revalidates each file (`cache: 'no-cache'`), so what the page has just loaded is not
+  downloaded twice; it fails, to be tried again, when `index.html` names files of another build (a release that lands meanwhile).
+  The shell is cache-first. A new version waits until the user applies it (there is no unregister-and-reload
+  button); the tab that applies it reloads. The caches of the two newest previous builds are kept and serve same-origin misses, so
+  other tabs still on one keep loading its lazy chunks. The iOS launch images (`public/splash/`) and the 512 px icons stay out
+  of the precache: they are read only while the app is added to the Home Screen.
 
 ## Networking (src/net, relay/)
 
@@ -120,7 +124,8 @@ the exports listed below.
   `relayToken()` (one per device: 128 random bits, base64url, kept in `localStorage` under `relay-token`, created at startup). Codes
   are 6 characters of Crockford base32, shown as `K7Q-XM2`.
 - `qr.ts`: `qrDataUrl(text)` and `scanFrames(video, onCode)`, which uses BarcodeDetector when available and falls back to a
-  throttled, downscaled jsQR scan.
+  throttled, downscaled jsQR scan. `qrcode` and `jsqr` are chunks of their own; `preloadQr()` loads what the device needs right after
+  the first picture.
 - `relay/`: a Worker plus a Durable Object per room (SQLite-backed, WebSocket hibernation). `GET /room/:code?role=host|client&token=…`
   upgrades to WebSocket; a missing or malformed token gets 403. The first socket of a role binds the role to its token until the
   room expires; a socket with another token is closed with 4003. One exception: while the host keeps the client's seat open
@@ -142,13 +147,14 @@ the exports listed below.
 
 ## App and view (src/app, src/ui)
 
-- `app/store.ts`: `createApp(deps): { getState, actions: AppActions, subscribe }`. One `AppState` object. Views render on
+- `app/store.ts`: `createApp(deps): { getState, actions: AppActions, subscribe, drawable }`. One `AppState` object. Views render on
   `requestAnimationFrame` after changes.
 - The session authority (host or solo) runs every action through `core/rules` with the session dictionary, then broadcasts
   each peer's `toView`, persists the snapshot, and arms the timer and the endgame check. An action that arrives after the
   turn's deadline times the turn out instead (see the buzzer below for the two exceptions). The client sends intents and keeps
   its draft until `state` (moveNumber changed) or `reject` arrives; word errors are left to the host's dictionary, so only
-  geometry and rack errors stay local. Tiles placed while waiting stay through the other player's turn unless one of their
+  geometry and rack errors stay local. A guest's word that comes while the host still reads its list waits for it (`early`, at
+  most 15 s), and the turn does not run out meanwhile. Tiles placed while waiting stay through the other player's turn unless one of their
   squares was taken.
 - Saved games: `state.saved` offers the solo game (once a turn was played) and the one with a friend on Home. A finished game
   with a friend stays for 30 minutes, for its results and the rematch. An invite younger than that (and than the last game with a

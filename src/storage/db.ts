@@ -50,6 +50,9 @@ function openDb(): Promise<IDBDatabase> {
   return opening;
 }
 
+/** The previous app kept an array of entries, as JSON; where that did not arrive, a plain text that is no dictionary. */
+const isEntryList = (value: unknown) => Array.isArray(value) || (typeof value === 'string' && /^\s*\[/.test(value));
+
 /** Returns whether it copied the previous app's dictionaries. */
 function upgrade(db: IDBDatabase, tx: IDBTransaction, withDicts: boolean): boolean {
   for (const name of STORES) {
@@ -60,17 +63,17 @@ function upgrade(db: IDBDatabase, tx: IDBTransaction, withDicts: boolean): boole
   const legacyStores = Array.from(db.objectStoreNames).filter((name) => !(STORES as readonly string[]).includes(name));
   let pending = 0;
   const dropLegacyStores = () => legacyStores.forEach((name) => db.deleteObjectStore(name));
-  const carry = (from: string, key: string, to: StoreName, toKey: string) => {
+  const carry = (from: string, key: string, to: StoreName, toKey: string, worth: (value: unknown) => boolean = (value) => value !== undefined) => {
     pending++;
     const req = tx.objectStore(from).get(key);
     req.onsuccess = () => {
-      if (req.result !== undefined) tx.objectStore(to).put(req.result, toKey);
+      if (worth(req.result)) tx.objectStore(to).put(req.result, toKey);
       if (--pending === 0) dropLegacyStores();
     };
   };
   if (legacyStores.includes('snapshots')) carry('snapshots', 'last-session', 'kv', LEGACY_SESSION_KEY);
   const dicts = withDicts && legacyStores.includes('dictionaries');
-  if (dicts) for (const key of LEGACY_DICT_KEYS) carry('dictionaries', key, 'dicts', LEGACY_DICT_PREFIX + key);
+  if (dicts) for (const key of LEGACY_DICT_KEYS) carry('dictionaries', key, 'dicts', LEGACY_DICT_PREFIX + key, isEntryList);
   if (pending === 0) dropLegacyStores();
   return dicts;
 }
@@ -122,8 +125,9 @@ export function idbGet<T>(store: StoreName, key: string): Promise<T | undefined>
   return run<T | undefined>(store, 'readonly', (s) => s.get(key));
 }
 
-export async function idbPut(store: StoreName, key: string, value: unknown): Promise<void> {
-  await run(store, 'readwrite', (s) => s.put(value, key));
+/** Whether there is a record, without reading it. */
+export async function idbHas(store: StoreName, key: string): Promise<boolean> {
+  return (await run<IDBValidKey | undefined>(store, 'readonly', (s) => s.getKey(key))) !== undefined;
 }
 
 export async function idbDelete(store: StoreName, key: string): Promise<void> {

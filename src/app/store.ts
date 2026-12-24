@@ -4,7 +4,7 @@
 import { applyAction, endIfScoreless, endNoMoves, evaluate, newGame, resolvePlacements, toView } from '../core/rules';
 import { alphabet, shuffle } from '../core/tiles';
 import type { Action, ApplyResult, Evaluation, GameState, GameView, MoveError, PlayerId } from '../core/types';
-import { dictKeyFor } from '../dict/dictionary';
+import { dictKeyFor } from '../dict/stored';
 import { PROTOCOL_VERSION } from '../net/protocol';
 import type { ClientIntent, ClockInfo, SessionInfo, SessionSettings, WireMessage } from '../net/protocol';
 import { byHand, inviteOf, outranks, playedAt, slotOf } from '../storage/persist';
@@ -32,6 +32,8 @@ const SLOW_MS = 65_000;
 const BUZZER_MS = 400;
 /** Host: how long after the deadline the guest may still be heard, for a word played at 0:00 over a slow link. */
 const LATE_MS = 1000;
+/** A guest's word waits at most this long for the list the host is still reading. */
+const EARLY_MS = 15_000;
 const COUNTDOWN_MS = 3000;
 const LOG_LINES = 200;
 /** How long the link of a game I just left stays open, so the goodbye still goes out on it. */
@@ -40,6 +42,8 @@ const BYE_MS = 250;
 const ROOM_MS = 30 * 60_000;
 /** A new game waits at most this long for the saved ones to be read: it must not replace one nobody was asked about. */
 const LOAD_MS = 3000;
+/** Home waits at most this long for them before it is drawn without. */
+const HOME_MS = 250;
 /** The link's detail once another tab or window of this device has taken the seat (net/peer.ts). */
 const TAKEN = 'Opened elsewhere';
 const REMOTE_ACTIONS = new Set(['move', 'pass', 'exchange']);
@@ -48,6 +52,8 @@ export interface App {
   getState(): AppState;
   actions: AppActions;
   subscribe(fn: (state: AppState) => void): () => void;
+  /** Resolves when the first picture can be drawn: at once, or with the saved games that Home will show. */
+  drawable: Promise<unknown>;
 }
 
 type PlayerAction = Exclude<Action, { type: 'timeout' }>;
@@ -178,6 +184,7 @@ export function createApp(deps: AppDeps): App {
   let readyOnLoad: DictKey | null = null;
   // Authority: its Rematch, held while the next game's dictionary is not in memory yet; marked once it is in.
   let rematchOnLoad: DictKey | null = null;
+  let early: { intent: ClientIntent; game: GameState; last: boolean } | null = null; // see judgeEarly
   let overShownFor = '';
   let timeoutShownFor = '';
   let toastSeq = 0;
@@ -460,6 +467,8 @@ export function createApp(deps: AppDeps): App {
         words = list;
         judgeLocal();
         recheckClock();
+        judgeEarly();
+        checkEndgame();
         if (readyOnLoad === key && state.me) {
           readyOnLoad = null;
           markReady(state.me);
@@ -473,6 +482,7 @@ export function createApp(deps: AppDeps): App {
         if (readyOnLoad === key) readyOnLoad = null;
         if (rematchOnLoad === key) rematchOnLoad = null;
         setDict(key, { state: 'error' });
+        if (key === wordsKey) judgeEarly();
         log(`dictionary ${key}: ${describe(e)}`);
         toast('Dictionary download failed', 'bad');
       },
@@ -627,7 +637,7 @@ export function createApp(deps: AppDeps): App {
   function expireTurn(): boolean {
     if (skipSleep()) commit();
     const end = state.clock.turnEndsAt; // null while held
-    if (!game || game.ended || !state.session?.started || end === null) return false;
+    if (!game || game.ended || !state.session?.started || end === null || early?.game === game) return false;
     // The guest's clock runs behind mine by the time a message takes: a word of theirs may be on its way.
     if (clock.now() < end + (guestsTurn() ? LATE_MS : 0)) return false;
     if (state.role === 'solo' && !touched) {
@@ -657,7 +667,7 @@ export function createApp(deps: AppDeps): App {
   function checkEndgame() {
     const g = game;
     const s = state.session;
-    if (!g || !s || g.ended || g.bag.length > 0) return;
+    if (!g || !s || g.ended || g.bag.length > 0 || !words) return; // asked again when the words are in
     // checkStuck answers once per sessionId:moveNumber; repeated calls share that answer.
     deps.checkStuck(g, s.settings.ruVariant).then(
       (result) => {
@@ -1000,7 +1010,24 @@ export function createApp(deps: AppDeps): App {
     // A late action is rejected for its own move number: the client already got the timed-out state and ignores it.
     const moveNumber = game.moveNumber;
     const result = act(opponent, intent.action);
-    if (!result.ok) send({ t: 'reject', error: result.error, word: result.word, moveNumber });
+    if (result.ok) return;
+    if (result.error === 'no_dictionary' && wordsKey && state.dicts[wordsKey].state === 'ready' && !early?.last) {
+      const held = game;
+      if (early?.game !== held) clock.setTimeout(() => early?.game === held && judgeEarly(), EARLY_MS);
+      early = { intent, game, last: false };
+    } else send({ t: 'reject', error: result.error, word: result.word, moveNumber });
+  }
+
+  /**
+   * The list is on this device but was still being read when a word of the guest's came: it is judged when that is done, or refused
+   * after EARLY_MS. Not in a window that has lost its seat: the guest plays on in the other one.
+   */
+  function judgeEarly() {
+    if (early && early.game === game && !takenOver()) {
+      early.last = true;
+      onIntent(early.intent);
+    }
+    early = null;
   }
 
   function onDraft(tiles: unknown, moveNumber: number) {
@@ -1605,13 +1632,16 @@ export function createApp(deps: AppDeps): App {
     });
   }
   /** The saved games are known. Reading them takes some ten milliseconds; one that hangs is not waited for. */
-  function savesRead(): Promise<void> {
-    return Promise.race([reading, new Promise<void>((done) => clock.setTimeout(done, LOAD_MS))]);
+  function savesRead(most = LOAD_MS): Promise<void> {
+    return Promise.race([reading, new Promise<void>((done) => clock.setTimeout(done, most))]);
   }
   const joinRoom = deps.net.roomFromLocation();
   if (joinRoom) actions.join(joinRoom);
+  // Home drawn without its saved games would jump as they come in.
+  const wait = !state.role && !deps.env.launch && deps.storage.everSaved?.();
 
   return {
+    drawable: wait ? savesRead(HOME_MS) : Promise.resolve(),
     getState: () => state,
     actions,
     subscribe(fn) {

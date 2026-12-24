@@ -2,10 +2,11 @@ import { checkStuck } from './app/endgame';
 import { createApp } from './app/store';
 import { dictStatus, ensureDict } from './dict/dictionary';
 import { createManualClient, createManualHost, createRelayLink } from './net/peer';
+import { preloadQr } from './net/qr';
 import { joinUrl, newRoomCode, normalizeRoomCode, relayToken, roomFromLocation } from './net/room';
 import { decodeSdp } from './net/sdpCodec';
 import { applyUpdate, registerServiceWorker } from './platform/sw';
-import { clearSnapshot, loadSnapshots, saveSnapshot } from './storage/persist';
+import { clearSnapshot, everSaved, loadSnapshots, saveSnapshot } from './storage/persist';
 import { mountUi } from './ui/index';
 
 const relayUrl = import.meta.env.VITE_RELAY_URL;
@@ -26,13 +27,21 @@ function takeLaunch(): 'solo' | 'host' | null {
   return go === 'solo' || go === 'host' ? go : null;
 }
 
+/** A download that hangs must not keep the service worker from installing. */
+const QR_WAIT_MS = 10_000;
+// What the first picture does not need comes after it, one by one: the QR libraries, then the service worker. By then the browser's
+// cache holds all that the page uses, so the install does not download it a second time.
+const settled = new Promise((done) => addEventListener('load', done)).then(() =>
+  Promise.race([preloadQr(), new Promise((done) => setTimeout(done, QR_WAIT_MS))]),
+);
+
 const app = createApp({
   version: __APP_VERSION__,
   dict: {
     status: dictStatus,
     ensure: (key, onProgress) => ensureDict(key, (loaded, total) => onProgress(total ? loaded / total : 0)),
   },
-  storage: { save: saveSnapshot, load: loadSnapshots, clear: clearSnapshot },
+  storage: { save: saveSnapshot, load: loadSnapshots, everSaved, clear: clearSnapshot },
   net: {
     relay: relayUrl ? (room, role, log) => createRelayLink({ relayUrl, room, role, token: relayToken(), log }) : null,
     manualHost: (log) => createManualHost({ log }),
@@ -50,7 +59,7 @@ const app = createApp({
     roomFromLocation,
   },
   checkStuck,
-  sw: { register: registerServiceWorker, applyUpdate },
+  sw: { register: (onUpdateReady) => void settled.then(() => registerServiceWorker(onUpdateReady)), applyUpdate },
   clock: {
     now: () => Date.now(),
     setTimeout: (fn, ms) => window.setTimeout(fn, ms),
