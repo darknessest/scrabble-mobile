@@ -1283,6 +1283,10 @@ export function createApp(deps: AppDeps): App {
       }
     },
 
+    renewOffer() {
+      if (state.role === 'host' && state.pair.awaitingAnswer) openHostLink('manual');
+    },
+
     accepts(input) {
       const text = input.trim();
       return deps.net.normalizeRoomCode(text) ? 'room' : deps.net.codeType(text);
