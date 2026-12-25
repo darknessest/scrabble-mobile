@@ -28,14 +28,14 @@
   .sheet { --pl: 18px; --pr: calc(18px + var(--sr)); --pt: calc(12px + var(--st)); left: auto; top: 0; width: min(calc(420px + var(--sr)), 92vw); max-width: none; max-height: none; border-radius: 18px 0 0 18px; }
   .grab { display: none; }
 }
-.grab { width: 40px; height: 5px; border-radius: 3px; background: #d8cbae; margin: 4px auto 6px; }
+.grab { width: 40px; height: 5px; border-radius: 3px; background: var(--grab); margin: 4px auto 6px; }
 .srow { display: flex; align-items: center; gap: 12px; min-height: 48px; }
 .srow > .ib { margin-left: auto; }
 .hclk { margin-left: auto; font-size: calc(17px * var(--fs, 1)); font-weight: 800; font-variant-numeric: tabular-nums; }
 .hclk + .ib { margin-left: 0; }
 .hclk:empty { display: none; }
 .hclk:empty + .ib { margin-left: auto; }
-.ib.dark { color: var(--paper-ink); background: rgba(42, 29, 16, 0.06); }
+.ib.dark { color: var(--paper-ink); background: rgba(var(--pencil), 0.06); }
 .conn { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 650; }
 .sheet .dot.bad { background: var(--bad); }
 .pad { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 4px 0 12px; font-variant-numeric: tabular-nums; }
@@ -52,7 +52,7 @@
 .pad td .ico { display: inline-block; vertical-align: -3px; color: var(--paper-2); }
 .pad td .ico + span { float: none; margin-left: 4px; }
 .pad td:first-child, .pad th:first-child { border-right: 2px solid var(--margin); }
-.pad td.now { background: #fbefc7; }
+.pad td.now { background: var(--now); }
 .pad .n { width: calc(24px * var(--fs, 1)); padding: 0 6px 0 0; border-right: 0; color: var(--paper-2); font-size: calc(11px * var(--fs, 1)); text-align: right; }
 .pad thead .n { border-bottom: 2px solid var(--paper-ink); }
 /* What the leftover tiles were worth, under a line of their own. */
@@ -74,11 +74,11 @@ details[open] > summary .chev { transform: rotate(180deg); }
 .kv .muted { color: var(--paper-2); }
 /* Small to look at, 44 px to touch. */
 .mini::after { content: ''; position: absolute; inset: -6px 0; }
-.mini { position: relative; min-height: 32px; padding: 0 10px; border-radius: 8px; background: rgba(42, 29, 16, 0.07); font-size: calc(13px * var(--fs, 1)); font-weight: 700; display: inline-flex; align-items: center; gap: 6px; }
+.mini { position: relative; min-height: 32px; padding: 0 10px; border-radius: 8px; background: rgba(var(--pencil), 0.07); font-size: calc(13px * var(--fs, 1)); font-weight: 700; display: inline-flex; align-items: center; gap: 6px; }
 .mini.gold { background: var(--gold); color: var(--gold-ink); }
 .mini.bad { color: var(--bad); }
 .okc { color: var(--ok); font-weight: 700; }
-.logs { font: calc(11px * var(--fs, 1))/1.45 var(--mono); color: var(--paper-2); background: rgba(42, 29, 16, 0.05); border-radius: 8px; padding: 8px; margin: 0; white-space: pre-wrap; word-break: break-all; max-height: 120px; overflow: auto; width: 100%; }
+.logs { font: calc(11px * var(--fs, 1))/1.45 var(--mono); color: var(--paper-2); background: rgba(var(--pencil), 0.05); border-radius: 8px; padding: 8px; margin: 0; white-space: pre-wrap; word-break: break-all; max-height: 120px; overflow: auto; width: 100%; }
 .logs:empty { display: none; }
 
 /* blank-letter picker */
@@ -202,7 +202,7 @@ details[open] > summary .chev { transform: rotate(180deg); }
 .scored .mode.armed::after { top: calc(50% + 31px); }
 /* The best solo score under Solo's label. All three tiles make room for it, so their labels stay on one line. */
 .modes.scored .mode { padding-bottom: 20px; }
-.mode .best { position: absolute; left: 0; right: 0; top: calc(50% + 25px + 6px * (var(--fs, 1) - 1)); display: flex; align-items: center; justify-content: center; gap: 3px; color: var(--paper-2); font-size: calc(13px * var(--fs, 1)); line-height: 1.23; font-weight: 700; font-variant-numeric: tabular-nums; }
+.mode .best { position: absolute; left: 0; right: 0; top: calc(50% + 25px + 6px * (var(--fs, 1) - 1)); display: flex; align-items: center; justify-content: center; gap: 3px; color: var(--tile-ink-2); font-size: calc(13px * var(--fs, 1)); line-height: 1.23; font-weight: 700; font-variant-numeric: tabular-nums; }
 .mode .best .ico { width: 14px; height: 14px; stroke-width: 2; }
 .mode.armed .best { visibility: hidden; }
 .seg { display: inline-flex; padding: 3px; border-radius: 12px; background: rgba(0, 0, 0, 0.22); gap: 2px; }
@@ -321,9 +321,9 @@ details[open] > summary .chev { transform: rotate(180deg); }
 }
 
 @media (hover: hover) {
-  .ib.dark:hover { background: rgba(42, 29, 16, 0.12); }
+  .ib.dark:hover { background: rgba(var(--pencil), 0.12); }
   .mode:hover, .scanbig:hover { filter: brightness(1.04); }
-  .mini:hover { background: rgba(42, 29, 16, 0.12); }
+  .mini:hover { background: rgba(var(--pencil), 0.12); }
   .mini.gold:hover { background: var(--gold-hi); }
   .letters .lt:hover { filter: brightness(1.05); }
 }

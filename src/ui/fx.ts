@@ -4,8 +4,9 @@
 import type { AppState } from '../app/types';
 import type { UiEvent } from './events';
 import { T } from './motion';
-import { commitSeconds, play, prime, recipes, setSound } from './sound';
-import type { Hit } from './sound';
+import { play, prime, setSound } from './sound';
+import { commitSeconds, recipes } from './voices';
+import type { Hit } from './voices';
 
 export type FxName =
   | 'pick' // a drag lifts a tile

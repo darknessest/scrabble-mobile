@@ -3,7 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#1E4D3B" />
+    <!-- Both schemes are ours (src/ui/dark.css). A page that does not say so in its HTML gets recoloured by Safari's Adaptive Dark Mode. -->
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#1E4D3B" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0E261C" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -26,8 +29,40 @@
     <link rel="manifest" href="%BASE_URL%manifest.webmanifest" />
     <title>Scrabble</title>
     <style>
-      html { background: #1e4d3b; }
+      html { background: #1e4d3b; color-scheme: light dark; }
+      html[data-theme='dark'] { background: #0e261c; }
     </style>
+    <script>
+      // The theme has to be on the page before the first paint: the choice from the Menu (src/app/prefs.ts keeps it), else what the
+      // system says. The CSS looks at data-theme alone. The app calls setTheme again when the choice changes (src/main.ts).
+      {
+        const root = document.documentElement;
+        const night = matchMedia('(prefers-color-scheme: dark)');
+        const bars = [...document.querySelectorAll('[name="theme-color"]')];
+        const felt = bars.map((bar) => bar.content); // by day, by night
+        let choice;
+        const apply = () => {
+          const own = choice === 'light' || choice === 'dark';
+          const dark = own ? choice === 'dark' : night.matches;
+          root.dataset.theme = dark ? 'dark' : 'light';
+          root.style.colorScheme = own ? 'only ' + choice : 'light dark';
+          bars.forEach((bar, i) => (bar.content = felt[own ? Number(dark) : i]));
+        };
+        window.setTheme = (next) => {
+          if (next === choice) return;
+          choice = next;
+          apply();
+        };
+        night.addEventListener('change', apply);
+        let saved = 'auto';
+        try {
+          saved = JSON.parse(localStorage.getItem('scrabble.prefs'))?.theme ?? saved;
+        } catch {
+          // storage blocked, or nothing readable in it
+        }
+        setTheme(saved);
+      }
+    </script>
   </head>
   <body>
     <div id="app"></div>

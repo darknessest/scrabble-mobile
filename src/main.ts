@@ -112,4 +112,7 @@ addEventListener('hashchange', (e) => {
   if (room) app.actions.join(room);
 });
 
+// The script in index.html has put the saved theme on the page; from here on it follows the Menu, and what another tab chose.
+app.subscribe((s) => window.setTheme(s.prefs.theme));
+
 mountUi(document.getElementById('app')!, app);

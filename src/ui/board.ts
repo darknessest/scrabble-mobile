@@ -6,6 +6,7 @@ import type { UiEvent } from './events';
 import { canFly, type Flights } from './flight';
 import { cellName, num } from './format';
 import { once, reduced, T } from './motion';
+import { createOutlines } from './outline';
 
 const N = BOARD_SIZE;
 /** Tiles after the seventh share the stagger of a seven-tile word (a catch-up reveals many moves' tiles as one). */
@@ -21,6 +22,9 @@ const PREMIUM: Record<Premium, { cls: string; mark: string; name: string }> = {
 };
 
 const STEP: Record<string, number | undefined> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -N, ArrowDown: N };
+
+/** Letters that take the whole width of their tile (style.css moves them away from the value). */
+const WIDE = /[ЖШЩЫЮW]/;
 
 /** One-shot tile classes (tiles.css). patch() keeps them when it rewrites a tile's class, so a running beat is not cut short. */
 const FX = ['land', 'stamp', 'reveal', 'shake', 'sheen'];
@@ -96,7 +100,7 @@ export interface BoardView {
   update(s: AppState, ev?: UiEvent[]): Launch[];
   /** Viewport rects of the pending (placed, uncommitted) tiles of the state drawn last, by tile id. */
   tileRects(s: AppState): Map<string, DOMRect>;
-  /** Rings the word in progress and shows its badge: the score, or a cross on a word that does not count. */
+  /** Outlines the word in progress and shows its badge: the score, or a cross on a word that does not count. */
   judge(s: AppState, look: WordLook): void;
   /** Shakes the pending tiles (an invalid Play). */
   shake(): void;
@@ -155,7 +159,8 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
   grid.style.setProperty('--stg-reveal', `${T.stagger.reveal}ms`);
   grid.style.setProperty('--stg-sheen', `${T.stagger.sheen}ms`);
   grid.style.setProperty('--chip-pop', `${T.dur.pop}ms`);
-  const zone = h('div', { class: 'zone' }, grid);
+  const outlines = createOutlines();
+  const zone = h('div', { class: 'zone' }, grid, outlines.el);
   const badge = h('span', { class: 'badge', 'aria-hidden': 'true' });
   const cells: Cell[] = [];
   /** Cells that showed the opponent's dashed draft on the previous render (their reveal starts from the ghost's opacity). */
@@ -272,7 +277,7 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
       return name(i);
     }
     const running = FX.filter((c) => cell.tile.classList.contains(c)).map((c) => ` ${c}`).join('');
-    cell.tile.className = `tile${look.kind ? ` ${look.kind}` : ''}${look.blank ? ' bl' : ''}${look.value.length > 1 ? ' ten' : ''}${look.last ? ' last' : ''}${running}`;
+    cell.tile.className = `tile${look.kind ? ` ${look.kind}` : ''}${look.blank ? ' bl' : ''}${look.value.length > 1 ? ' ten' : ''}${look.value && WIDE.test(look.letter) ? ' wide' : ''}${look.last ? ' last' : ''}${running}`;
     // Tap, drop or move (or a swap with the tile that was here): the tile settles into the pending lift.
     if (look.kind === 'pend' && !wasPending) beat(cell.tile, 'land', T.dur.land + SLACK, 'tLand');
     text(cell.letter, look.letter);
@@ -309,6 +314,13 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
       tiles.push(t);
     });
     const settled = Math.max(0, n - 1) * step + dur;
+    // The friend's word lands first, then the line closes around it.
+    if (!mine && !earlier) {
+      for (const line of outlines.of('last')) {
+        line.style.setProperty('--at', `${settled - dur / 2}ms`);
+        once(line, 'drawn', settled + T.med + SLACK, 'runIn');
+      }
+    }
     if (e.bingo && !earlier) {
       for (const t of tiles) {
         t.style.setProperty('--sheen0', `${settled}ms`);
@@ -385,6 +397,9 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
       patch(i, look);
       if (renamed && !look) name(i);
     }
+    const mine = new Set(pending.keys());
+    if (asking >= 0) mine.add(asking);
+    outlines.draw({ pend: mine, last });
 
     // Chips fly only while the switch is on, motion is not reduced, the page shows and no sheet covers the board.
     const flying =
@@ -405,7 +420,7 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
     return launches;
   }
 
-  /** Cells ringed red as a word the dictionary does not know (committed tiles in it too). */
+  /** Cells outlined red as a word the dictionary does not know (committed tiles in it too). */
   let bad = new Set<number>();
   function judge(s: AppState, look: WordLook): void {
     attr(zone, 'data-word', look || null);
@@ -417,9 +432,10 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
     for (const i of bad) if (!now.has(i)) cells[i].btn.classList.remove('bad');
     for (const i of now) cells[i].btn.classList.add('bad');
     bad = now;
+    outlines.draw({ bad });
     if (!word?.length) return badge.remove();
     // The badge sits at the end of the word and re-pops when it moves or its value changes.
-    const taken = (x: number, y: number) => !!s.view?.board[y]?.[x] || s.local.placements.some((p) => p.x === x && p.y === y);
+    const taken = (x: number, y: number) => !!s.view?.board[y]?.[x] || s.local.placements.some((p) => p.x === x && p.y === y) || (s.ui.blankFor?.x === x && s.ui.blankFor.y === y);
     const { i, edge } = wordEnd(word[word.length - 1], word.length > 1 && word[0].x === word[1].x, taken);
     const label = red ? '✕' : ev?.ok ? num(ev.score, true) : '';
     const moved = badge.parentElement !== cells[i].btn || badge.dataset.edge !== edge;
@@ -443,7 +459,11 @@ export function createBoard(onCell: (x: number, y: number) => void, fly?: Flight
       return rects;
     },
     shake() {
-      for (const cell of cells) if (cell.key.startsWith('pend|')) beat(cell.tile, 'shake', T.dur.shake + SLACK, 'tShake');
+      // A word that does not count shakes as one: its line goes around the tiles that were there before as well.
+      cells.forEach((cell, i) => {
+        if (cell.key.startsWith('pend|') || bad.has(i)) beat(cell.tile, 'shake', T.dur.shake + SLACK, 'tShake');
+      });
+      for (const line of [...outlines.of('pend'), ...outlines.of('bad')]) once(line, 'shake', T.dur.shake + SLACK, 'tShake');
     },
     focusSquare: () => focusOn(cells[focus].btn),
     setCursor,

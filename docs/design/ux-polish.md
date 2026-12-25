@@ -3,12 +3,12 @@
 Decided 2026-12-21 from a design panel (three Claude Opus proposals judged by two Opus judges, plus a GPT Sol proposal, with web
 research on Wordfeud, Words With Friends 2, Scrabble GO, Letter League, chess.com/lichess and Apple/Material guidance), and
 completed 2026-12-22 after an audit of the running app (45 items; what it turned down is in section 5). The "quiet luxury"
-proposal won both judges; the best ideas of the others are grafted on below. The felt table stays the only theme: every addition
-is something a real table has (a hand that is dealt, tiles with weight, a scorekeeper who counts up, house rules the host can
-change until both players are ready).
+proposal won both judges; the best ideas of the others are grafted on below. The felt table stays the theme, by day and, since
+2026-12-24, by night ("The table by night" in section 2): every addition is something a real table has (a hand that is dealt,
+tiles with weight, a scorekeeper who counts up, house rules the host can change until both players are ready).
 
 Constraints kept from `mockup-rationale.md`: no cards, the game screen never scrolls and the board keeps its size, minimal text,
-the fixed felt palette, 44 px targets, aria labels, `prefers-reduced-motion`.
+the felt palette, 44 px targets, aria labels, `prefers-reduced-motion`.
 
 ## Check sizes
 
@@ -123,10 +123,11 @@ game remembers. `markRematch` builds the next game from `session.settings`.
   from then on go down one after another; it stays when the turn comes in the middle of a planned word. On a keyboard: letters
   place tiles (a blank stands in for a missing one), arrows move, Space turns, Backspace takes back, Enter plays, Escape clears the
   cursor, then an armed Pass, exchange mode, the selection, and at last the word.
-- **A word in progress is not an error.** Gold ring: being placed. Green ring and `+N`: checked and fine. Gold `+N`: legal, but
-  there is no dictionary to look it up in. Red ring on the whole word with a cross: not in the dictionary, shown only after 700 ms
+- **A word in progress is not an error.** One line runs around all its tiles, never one per tile, and so it does around the last move
+  (`outline.ts`). Gold line: being placed. Green line and `+N`: checked and fine. Gold `+N`: legal, but
+  there is no dictionary to look it up in. Red line around the whole word with a cross: not in the dictionary, shown only after 700 ms
   without another tile. Play is muted while the word is unfinished but answers a tap: red tiles, a shake and the reason, until the
-  next tile. Badge and `+N` chip sit above an across word and right of a down word; where a letter stands there they take the other
+  next tile. The line around mine lies over the last move's. Badge and `+N` chip sit above an across word and right of a down word, clear of the tile's value; where a letter stands there they take the other
   side, so they never hide one, and the square the word grows into only when both are taken.
 - **Planning**: tiles placed during the friend's turn stay when the turn changes, unless one of their squares was taken (then the
   whole word comes home). They are judged like any other word.
@@ -164,6 +165,29 @@ game remembers. `markRematch` builds the next game from `session.settings`.
 - **First game**: after 4 s without input the middle tile leans toward the star and back, once per game, in at most three games,
   never again after the first tile placed, and never with reduced motion.
 
+### The table by night
+
+The same table with the lamp turned down, not an inverted page. The felt is nearly black at its edges, the wood darker, and the
+board's empty squares are walnut instead of cream, with lines a shade below them. The tiles stay ivory, a little calmer, and are
+the brightest things on the board. Triple word is still red, double word rose, triple letter blue and double letter a lighter
+blue, all deep, with light labels. The paper of the sheets is dark, with light ink, and so are the lists of the rule chips where
+the browser draws them (Chromium on a computer). The QR code stays black on white, the one bright thing at night: scanners need it.
+
+- **What rings a word is lighter by night** (green, red, the last move's amber), because it has to show on dark squares instead of
+  cream, and what is written on green and red is dark. Gold is a little calmer. The friend's draft is a pane of ivory light with a
+  light letter.
+- **Contrast**: every text at least 4.5:1, and gold, green and amber rings 3:1 on every square. The red ring has 4.6:1 on a plain
+  square, 3.1 on triple letter, and 2.6 to 2.9 on the other three: a lighter one would be pink. Its cross and the red Play say it too.
+- **How it is built**: `ui/dark.css` holds the night's values for the names `ui/style.css` gives in `:root`, and the few rules whose
+  own colours only work by day. A colour that has to change by night gets a name there, never a second rule elsewhere. It hangs
+  on one attribute, `data-theme` on `<html>`, so the palette is written once.
+- **Safari must be told.** With Adaptive Dark Mode on, iOS 27.3 recolours every light page that does not say which colour
+  schemes it has, and the board came out in odd colours. `<meta name="color-scheme" content="light dark">` keeps its hands off;
+  it has to be in the HTML, as a script adds it too late, and `light` alone does not help. `color-scheme` on `:root` says the
+  same: `light dark` for Auto, `only light` for Light, `only dark` for Dark.
+- **Before the first paint** a few lines in `index.html` put the choice on the page (`scrabble.prefs`), with the browser's bar
+  colours (`theme-color`); the app only calls the same function again.
+
 ## 3. Motion
 
 Timing tokens live in `src/ui/motion.ts` (`T`) and CSS custom properties: ease-out `cubic-bezier(.2,.8,.2,1)`, ease-in
@@ -184,10 +208,10 @@ a second.
 | Tiles going home (Recall, a swap, a taken square) | Glide from their board cells into their rack slots, 200 ms, 25 ms stagger. |
 | My exchange | The picked tiles sink behind the ledge, 180 ms, 25 ms stagger; the rest close up 130 ms after the last of them has started, so no two lie on each other, and the new ones are set down (290 ms). |
 | Your move accepted | Tiles stamp (1 → 1.05 → 1, 150 ms, 35 ms stagger in reading order) and take the last-move face. |
-| Opponent's move | Tiles drop in (scale 1.2 → 1, opacity from 0 or from the ghost's), 180 ms, 60 ms stagger. |
+| Opponent's move | Tiles drop in (scale 1.2 → 1, opacity from 0 or from the ghost's), 180 ms, 60 ms stagger; the line fades in around the word (200 ms) as the last one lands. |
 | Score | A `+N` chip pops at the end of the word (120 ms). With **Score flight** on (the default) it holds there to be read (200 ms), then flies to the scorer's plaque score (my word to mine, the opponent's to theirs) in 560 ms: on the way it swells so its digits are 20 px (at most twice their size) between 30 % and 70 % of the flight, draws in to 70 % of the score's height and dissolves into it over the last 120 ms. The plaque counts up (380 ms) and bumps, its last-turn line changes, and the word appears in the landscape list, as the chip lands, not before: about 1.3–1.55 s from stamp to bump for my words, about 1.7 s for a seven-tile word of the opponent's. Words in quick succession fly in the order played, at least 160 ms apart, and each landing counts to the score with that word in it. Catching up on several moves at once (a phone that was asleep), only the newest word flies; earlier ones appear together, within a seven-tile word's time, and their points count at once, or with the chip where it flies to the same plaque. The chip flies as a copy in a fixed layer above the board and plaques (no pointer events, measured at flight start); a hidden tab, a resize or rotation mid-flight, reduced motion switched on, a sheet, leaving the game or a new game lands every flight at once. With the switch off or under reduced motion: the chip rises in place and fades (≈800 ms; reduced motion: still, then fades) and the plaque counts up at once. Screen readers get the final value at once. Bingo: gold chip (in flight too) plus a light sheen across the seven tiles. No overlay text, no confetti, no sound of its own. |
 | Live score badge | Re-pops when its value changes while building a word. |
-| Invalid Play | Pending tiles shake (±3 px, 280 ms). |
+| Invalid Play | The word shakes with its line (±3 px, 280 ms), tiles that lay there before included. |
 | My turn arrives | 120 ms after the friend's chip has landed (200 ms after a pass or without a flight): light returns to the rack (220 ms), the ledge's lip grows from its middle (320 ms), the tiles hop 6 px in order (260 ms, 30 ms stagger). Reduced motion: light and lip switch. |
 | Turn change | The plaque underline draws from the outer edge (220 ms). Pass / exchange / timeout show a small icon rising from that player's plaque. |
 | Last 15 s | The digits beat (1 → 1.08, 300 ms) with every new second; the lip drains, by the second under reduced motion. |
@@ -200,15 +224,27 @@ a second.
 
 ## 4. Sound, haptics and native niceties
 
-- **Synthesized in code** (Web Audio): wood-block voices (filtered noise transient plus decaying inharmonic sine modes) rendered
-  into AudioBuffers once, played with ±4 % rate and ±1.5 dB jitter so repeats never sound mechanical. Zero asset bytes, works
-  offline, no precache change. Musical notes only for bingo and game end.
+- **Made in the app** (Web Audio): every voice becomes an AudioBuffer once, on the tap that unlocks audio (about 5 ms on a desktop).
+  Nothing to load, works offline, no precache change. Musical notes only for bingo and game end.
+- **A tile sounds like a wooden piece put down**, because it is one: ten short recordings of wooden game pieces set down on a board,
+  public domain (CC0), <https://freesound.org/s/555190/>. The user chose them by ear on 2026-12-25 over a synthesized wooden and a
+  synthesized plastic tile. They are 60 ms each in `ui/takes.ts` and add 16 kB to the compressed script. Five are for the board
+  and five duller ones for the ledge, all equally loud, played in turn, each surface keeping its own turn, and every hit varies by
+  ±4 % in rate and ±1.5 dB. The same take never plays twice in a row, and a word of up to five tiles has a different one for
+  each; the sixth and seventh tile come back to the first two. Board: place, commit (with a low knock of the board under the
+  first tile), reveal, turn. Ledge: rack, recall, shuffle, deal, pass.
+- **The rest is synthesized** in `ui/voices.ts`. Lifting a tile (a thin tick, far quieter) and the knock of the board are one hard
+  contact: five strongly damped resonances to the octave at random places and phases, so no partial stands out and there is no
+  pitch.
 - **Default off** (sounds are optional: a fresh install is silent), one **Sound** switch in the Menu (reachable from Home and the
   game), remembered per device. Levels are soft.
 - `navigator.audioSession.type = 'ambient'` (when present) before creating the context, so iOS mixes with music and obeys the
   silent switch. The context is created/resumed only on real activation events (`pointerup`, `touchend`, `click`, `keydown`; a touch
   `pointerdown` does not count), resumed whenever it is not running, suspended while the page is hidden. Turning Sound on plays a
-  preview on that same tap. Nothing plays while hidden; `fx` never throws.
+  preview on that same tap. Nothing plays while hidden; `fx` never throws. After a visit to another app or a call iOS may hand back a
+  context that never resumes, or one that says it runs and is silent, so the first tap after a return replaces the context (the
+  voices are kept, and the old one closes once what it still plays has ended), as does the first one after its clock was found
+  standing still.
 - Events: pick, place, rack, recall, shuffle, commit, reveal (doubles as the your-turn cue), bingo, invalid, exchange, pass/timeout,
   your-turn ding (only when the turn came back without a reveal), deal, countdown ticks, last-10-seconds clock on your own turn,
   ready / rules tick, guest joined / link lost / restored (not for a drop under 1.5 s), win (in solo only a new best), lose/draw.
@@ -220,6 +256,9 @@ a second.
   player (section 3). Under `prefers-reduced-motion` it shows off and disabled, with a muted "Off with reduced motion" under its
   label (also the switch's description for screen readers); the stored choice is kept, so turning reduced motion off brings it
   back. The Menu follows the setting live, even while open.
+- **Theme** (Auto, Light, Dark), the row after the switches: radio buttons drawn as one groove with the chosen one as a tile. Auto is
+  the default and follows the system, also while the app is open. It applies at once, is remembered per device and never sent to the
+  other player.
 - **Menu**: "Your turn" with the running clock in its head when it is mine, trouble with the link first; the score sheet with the
   series and the leftover tiles; a waiting update as the first row (and a gold dot on every Menu button).
 - **Unseen tiles**: the bag counter is a button that opens a paper sheet with the alphabet as tiles, each with its remaining count
@@ -234,6 +273,10 @@ a second.
   letting taps through. A move error goes away with the next tile or turn, and everything said about a game with that game.
 - **Keep the screen awake** (Screen Wake Lock) while a game is in progress and visible, and while the host shows the invite QR.
   Two-player games hold it while connected; solo releases it after 5 idle minutes and takes it again on the next touch.
+- **A tile is never a swipe**: iOS goes back a page with a finger that starts at the screen's edge, and took the leftmost tiles along.
+  A touch on a tile, and one on the board, the rack or bare felt within 32 px of the left or right edge, belongs to the page (its
+  `touchstart` is prevented). Android's edge swipe is the system's own: there the tile goes home, and the Back that follows is not
+  acted on. Buttons at the edge work as before.
 - **Back does what the arrow does**: it closes the camera, a sheet or Join, leaves pairing (to the board of a running game, else
   home) and the lobby, and opens the Menu over a game. Chrome on Android may skip an entry pushed without a tap, so two quick Backs
   can leave the app; the game is saved.
@@ -245,16 +288,16 @@ a second.
   to where it was; after a touch no ring appears (typing on a phone's own keyboard is not such a key press).
 - **Text size**: sheets, toasts and Home follow the system's (iOS, up to 1.35×). Board, dock and scoreboard fill the screen as they
   are. **More contrast** and Windows' forced colours have their own rules (`ui/contrast.css`).
-- **App icon and launch**: an ivory A on felt, drawn from `scripts/icon.svg` (see `scripts/README.md`), and launch images in
-  the same green, so opening the app never flashes white. The iPhone Duo's is plain felt: iOS stretches one image over both of its
-  screens. The first launch after adding the app still shows white for a moment. Shortcuts on the icon open Solo and Host
-  (Android, desktop); Solo resumes a saved game, and Host stops at Home when a game with a friend is unfinished.
+- **App icon and launch**: an ivory A on felt, drawn from `scripts/icon.svg` (see `scripts/README.md`), and launch images in the
+  day's green, so opening the app never flashes white (iOS keeps the image from when the app was added, whatever the theme). The
+  iPhone Duo's is plain felt: iOS stretches one image over both of its screens. The first launch after adding the app still
+  shows white for a moment. Shortcuts on the icon open Solo and Host (Android, desktop); Solo resumes a saved game, and Host
+  stops at Home when a game with a friend is unfinished.
 
 ## 5. Left out on purpose
 
-BINGO overlay text and confetti, a chime on every move, sound themes, sampled audio (fallback if synthesis sounds cheap on hardware;
-same API), the iOS hidden-switch haptic trick, rules chips on the Pair screen, a guest "suggest rules" intent, View Transitions,
-emoji reactions, local notifications, best-move hindsight.
+BINGO overlay text and confetti, a chime on every move, sound themes, the iOS hidden-switch haptic trick, rules chips on the Pair
+screen, a guest "suggest rules" intent, View Transitions, emoji reactions, local notifications, best-move hindsight.
 
 Turned down in the 2026-12-22 pass:
 
@@ -264,7 +307,7 @@ Turned down in the 2026-12-22 pass:
 | Undo toasts for a replaced or removed game | A second pattern beside the armed button Pass already uses. Two slots plus asking prevent the loss instead of repairing it. |
 | Applying a waiting update at launch | An automatic reload can hit a join, a pairing or another tab. The gold dot and the Menu's first row are enough. |
 | Screenshots in the manifest | Large images only Android's install dialog shows, stale with every visual change. |
-| A score breakdown (popover, or holding Play) | A hidden gesture with new text. The live `+N` and the word-level red ring answer the common questions. |
+| A score breakdown (popover, or holding Play) | A hidden gesture with new text. The live `+N` and the red line around a word answer the common questions. |
 | Tapping a placed blank to change its letter | Breaks the one rule that a tap on my own tile takes it back, to save a tap in a rare case. |
 | A drag loupe | The finger does not cover the tile, and the ring in the square's colour shows the target. |
 | The landscape score sheet in the tall phone's free band | A block of text in the calmest part of the screen; the larger scoreboard uses the space better. |

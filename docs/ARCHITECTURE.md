@@ -213,16 +213,18 @@ the exports listed below.
   ticker only ends turns and countdowns.
 - Styles, in load order: `style.css` (theme, shared controls, the game screen's layouts), `flow.css` (overlays, sheets, Home, Join,
   Pair), `tiles.css` (tile motion), `lobby.css` (rules chips, gate, results), `chrome.css` (press feel, scoreboard, dock),
-  `sheets.css` (sheet and screen motion, switches, toasts), `contrast.css` (more contrast, forced colours). `--fs` on the root is the
-  system text size; only sheets, toasts and Home use it.
+  `sheets.css` (sheet and screen motion, switches, toasts), `dark.css` (the night's values for the colours named in `style.css`;
+  the script in `index.html` sets `data-theme`), `contrast.css` (more contrast, forced colours). `--fs` on the root is the system
+  text size; only sheets, toasts and Home use it.
 - Feedback layer:
   - `ui/events.ts`: `diffEvents(prev, next)` turns two consecutive `AppState`s into `UiEvent`s (deal, draw, move, pass, exchange,
     turn, reject, ready, rules, start, link, over). `ui/index.ts` computes them once per frame and hands them to the views and to
     `fx`, so nothing animates or sounds on a first render or a resume, and a remote change sounds the same as a local one.
   - `ui/fx.ts`: sound and vibration behind one facade (`fx(name)` for gestures at their call site, `handle(events)` for state
-    changes), with the Sound and Vibration switches from `prefs`. `ui/sound.ts` synthesizes every cue with Web Audio (no audio
-    files), unlocks on the first tap, and asks iOS for the `ambient` audio session so the silent switch and the user's music win.
-    Vibration uses `navigator.vibrate`, so it exists only on Android.
+    changes), with the Sound and Vibration switches from `prefs`. `ui/sound.ts` plays the voices of `ui/voices.ts` with Web Audio
+    (tile landings are recordings kept in `ui/takes.ts`, the rest is synthesized; no audio files), unlocks on the first tap, and
+    asks iOS for the `ambient` audio session so the silent switch and the user's music win. Vibration uses `navigator.vibrate`, so
+    it exists only on Android.
   - `ui/motion.ts`: shared durations and easings (`T`), `reduced()` and `watchReduced()`, one-shot CSS classes (`once`), FLIP, and
     count-up numbers. Tile keyframes live in `ui/tiles.css`. Reduced motion turns movement into short fades.
   - `ui/announce.ts`: one polite live region that says what a sighted player sees happen (moves, turns, drawn tiles, the word in

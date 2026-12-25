@@ -17,6 +17,7 @@ describes what is built, including the sizes every layout is checked at. Where t
 - **Reconnecting** is no overlay any more: the big button and the friend's plaque say it, and the board stays usable.
 - **Home** has up to two resume strips, the three tiles stand on a wooden ledge, and the options are a line of chips. The
   offline pairing steps are two phones and an arrow instead of numbered circles.
+- **Palette.** There is a second one for the night (`src/ui/dark.css`); the one below is the day's.
 
 **Idea.** The screen is the table: green felt, a board, a wooden rack, a scoreboard, and nothing else. No cards, no headings, no visible tech. One flat grid (`#s-game`) with every piece as a direct child is rearranged by media queries only. The board size is one CSS variable: `--bs = min(free width, 100dvh − safe-area insets − fixed chrome heights)`, and the board row is exactly `--bs` tall, so the screen cannot scroll. JS only fills in mock data and switches the hash views.
 

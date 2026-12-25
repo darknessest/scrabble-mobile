@@ -6,6 +6,8 @@ import type { SessionInfo, SessionSettings } from '../net/protocol';
 
 export type Role = 'solo' | 'host' | 'client';
 export type Screen = 'home' | 'pair' | 'game';
+/** The table by day or by night; 'auto' follows the system. */
+export type Theme = 'auto' | 'light' | 'dark';
 export type DictKey = 'en' | 'ru' | 'ru-strict';
 export type DictState = 'unknown' | 'missing' | 'downloading' | 'ready' | 'error';
 
@@ -117,6 +119,8 @@ export interface AppState {
     haptics: boolean;
     /** The '+N' chip flies to the scorer's plaque (off under reduced motion, whatever this says). A device preference only. */
     scoreFlight: boolean;
+    /** A device preference only, too. */
+    theme: Theme;
   };
 }
 

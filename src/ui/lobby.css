@@ -17,6 +17,8 @@
   font-size: 16px; color: inherit; background: none; -webkit-appearance: none; appearance: none; cursor: pointer;
 }
 .rc select:disabled { cursor: default; }
+/* Its list, where the browser draws one from these colours (Chromium on a computer): paper, not the ink of the chip under it. */
+.rc option { color: var(--paper-ink); background: var(--paper); }
 .rc:has(select:focus-visible) { outline: 2px solid var(--gold); outline-offset: 2px; }
 /* The change flash: a gold layer under the label fades out (opacity only). */
 .rc::after { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--gold); opacity: 0; pointer-events: none; }
@@ -37,16 +39,16 @@
 
 /* paper: the Menu's score pad; read-only chips there are compact pills */
 .rules.paper { justify-content: flex-start; }
-.rules.paper .rc { background: rgba(42, 29, 16, 0.06); color: var(--paper-ink); }
+.rules.paper .rc { background: rgba(var(--pencil), 0.06); color: var(--paper-ink); }
 .rules.paper .rc > .ico:not(.cv) { color: var(--paper-2); }
 .rules.paper.ro .rc { height: 32px; border-radius: 99px; font-size: calc(14px * var(--fs, 1)); font-weight: 650; }
-.rules.paper .rc .dbar { background: rgba(42, 29, 16, 0.12); }
+.rules.paper .rc .dbar { background: rgba(var(--pencil), 0.12); }
 .rules.paper .rc.derr { box-shadow: inset 0 0 0 2px var(--bad); }
 
 @media (hover: hover) {
   .rules.felt:not(.ro) .rc:not(.lock):hover { background: rgba(243, 236, 218, 0.14); }
   .rules.felt:not(.ro) .rc.tset:not(.lock):hover { background: linear-gradient(var(--tile), var(--tile-2)); filter: brightness(1.04); }
-  .rules.paper:not(.ro) .rc:not(.lock):hover { background: rgba(42, 29, 16, 0.12); }
+  .rules.paper:not(.ro) .rc:not(.lock):hover { background: rgba(var(--pencil), 0.12); }
 }
 
 /* The results lie over the board alone: the scoreboard, the list, the rack and the dock step back while they are open. */
