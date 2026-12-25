@@ -221,9 +221,10 @@ the exports listed below.
     turn, reject, ready, rules, start, link, over). `ui/index.ts` computes them once per frame and hands them to the views and to
     `fx`, so nothing animates or sounds on a first render or a resume, and a remote change sounds the same as a local one.
   - `ui/fx.ts`: sound and vibration behind one facade (`fx(name)` for gestures at their call site, `handle(events)` for state
-    changes), with the Sound and Vibration switches from `prefs`. `ui/sound.ts` synthesizes every cue with Web Audio (no audio
-    files), unlocks on the first tap, and asks iOS for the `ambient` audio session so the silent switch and the user's music win.
-    Vibration uses `navigator.vibrate`, so it exists only on Android.
+    changes), with the Sound and Vibration switches from `prefs`. `ui/sound.ts` plays the voices of `ui/voices.ts` with Web Audio
+    (tile landings are recordings kept in `ui/takes.ts`, the rest is synthesized; no audio files), unlocks on the first tap, and
+    asks iOS for the `ambient` audio session so the silent switch and the user's music win. Vibration uses `navigator.vibrate`, so
+    it exists only on Android.
   - `ui/motion.ts`: shared durations and easings (`T`), `reduced()` and `watchReduced()`, one-shot CSS classes (`once`), FLIP, and
     count-up numbers. Tile keyframes live in `ui/tiles.css`. Reduced motion turns movement into short fades.
   - `ui/announce.ts`: one polite live region that says what a sighted player sees happen (moves, turns, drawn tiles, the word in

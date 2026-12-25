@@ -224,21 +224,18 @@ a second.
 
 ## 4. Sound, haptics and native niceties
 
-- **Synthesized in code** (Web Audio), rendered into AudioBuffers once, on the tap that unlocks audio (about 15 ms on a desktop).
-  Zero asset bytes, works offline, no precache change. Musical notes only for bingo and game end.
-- **A tile sounds like a wooden tile put down**: one hard contact (it rises in a quarter of a millisecond), five strongly damped
-  resonances to the octave at random places and phases (time constants 1 to 9 ms), a faint dull trace of the board under them, and
-  a softer second contact about 11 ms later as the tile settles flat. No single partial stands out, so there is no pitch. Most of
-  it lies between 1 and 4 kHz, where a phone's speaker plays; under 500 Hz it plays next to nothing. Five takes of the board
-  landing and five of the duller ledge landing are played in turn, each surface keeping its own turn, and every hit varies by
+- **Made in the app** (Web Audio): every voice becomes an AudioBuffer once, on the tap that unlocks audio (about 5 ms on a desktop).
+  Nothing to load, works offline, no precache change. Musical notes only for bingo and game end.
+- **A tile sounds like a wooden piece put down**, because it is one: ten short recordings of wooden game pieces set down on a board,
+  public domain (CC0), <https://freesound.org/s/555190/>. The user chose them by ear on 2026-12-25 over a synthesized wooden and a
+  synthesized plastic tile. They are 60 ms each in `ui/takes.ts` and add 16 kB to the compressed script. Five are for the board
+  and five duller ones for the ledge, all equally loud, played in turn, each surface keeping its own turn, and every hit varies by
   ±4 % in rate and ±1.5 dB. The same take never plays twice in a row, and a word of up to five tiles has a different one for
   each; the sixth and seventh tile come back to the first two. Board: place, commit (with a low knock of the board under the
-  first tile), reveal, turn. Ledge: rack, recall, shuffle, deal, pass. Lifting a tile is a thin tick, far quieter.
-- The octave table in `voices.ts` follows measurements of recordings in the public domain (CC0), which are not in the app: a
-  Scrabble tile dropped on a wooden clipboard (<https://freesound.org/s/817568/>), wooden pieces set down on a game board
-  (<https://freesound.org/s/555190/>, <https://freesound.org/s/556387/>). A brighter plastic tile, measured from plastic tiles,
-  dominoes and chips (<https://freesound.org/s/505962/>, <https://freesound.org/s/329099/>, Kenney's Casino Audio), and real
-  recorded takes were compared with it; the wooden synthesis came closest to the Scrabble tile.
+  first tile), reveal, turn. Ledge: rack, recall, shuffle, deal, pass.
+- **The rest is synthesized** in `ui/voices.ts`. Lifting a tile (a thin tick, far quieter) and the knock of the board are one hard
+  contact: five strongly damped resonances to the octave at random places and phases, so no partial stands out and there is no
+  pitch.
 - **Default off** (sounds are optional: a fresh install is silent), one **Sound** switch in the Menu (reachable from Home and the
   game), remembered per device. Levels are soft.
 - `navigator.audioSession.type = 'ambient'` (when present) before creating the context, so iOS mixes with music and obeys the
@@ -299,9 +296,8 @@ a second.
 
 ## 5. Left out on purpose
 
-BINGO overlay text and confetti, a chime on every move, sound themes, sampled audio (fallback if synthesis sounds cheap on hardware;
-same API, five takes are about 7 kB), the iOS hidden-switch haptic trick, rules chips on the Pair screen, a guest "suggest rules"
-intent, View Transitions, emoji reactions, local notifications, best-move hindsight.
+BINGO overlay text and confetti, a chime on every move, sound themes, the iOS hidden-switch haptic trick, rules chips on the Pair
+screen, a guest "suggest rules" intent, View Transitions, emoji reactions, local notifications, best-move hindsight.
 
 Turned down in the 2026-12-22 pass:
 

@@ -1,14 +1,11 @@
-// The voices of the table and the recipes that play them. Every voice is computed sample by sample into an AudioBuffer once, when
-// audio first unlocks. A landing tile is a hard contact that shakes a few dozen dense resonances, each gone in milliseconds, then a
-// softer contact as it settles flat: a click with a material and no pitch. Its spectrum and decays follow recordings of real tiles
-// (docs/design/ux-polish.md, section 4). The signals (countdown, tick, clock) are small wood blocks, a short filtered-noise click
-// plus decaying sine modes; the only musical voice (bingo, game end) is a marimba-like sine f plus 4f. Zero asset bytes, works
-// offline.
+// The voices of the table and the recipes that play them, made into AudioBuffers once, when audio first unlocks. A landing tile is a
+// recording of a wooden piece set down on a board (takes.ts). The rest is computed sample by sample: lifting a tile and the knock of
+// the board are a hard contact that shakes a few dozen dense resonances, each gone in milliseconds, so they have a material and no
+// pitch; the signals (countdown, tick, clock) are small wood blocks, a short filtered-noise click plus decaying sine modes; the only
+// musical voice (bingo, game end) is a marimba-like sine f plus 4f. No files to load, works offline.
 
 import { T } from './motion';
-
-/** Takes of each landing, played in turn, so a word of five tiles never repeats one sound. */
-const TAKES = 5;
+import { PLACE_TAKES, RACK_TAKES, TAKE_RATE } from './takes';
 
 export type Voice =
   | 'pick'
@@ -73,15 +70,8 @@ interface Click {
   lowOnly?: boolean;
 }
 
-/** Renders one voice, normalized to a peak of 1, or to `energy` (its squares summed over a second) where takes must be equally loud. */
-function render(c: BaseAudioContext, ms: number, fill: (out: Float32Array, sr: number) => void, energy = 0): AudioBuffer {
-  const sr = c.sampleRate;
-  const buf = c.createBuffer(1, Math.max(1, Math.round((sr * ms) / 1000)), sr);
-  const out = buf.getChannelData(0);
-  fill(out, sr);
-  // A 4 ms fade at the tail, then normalize.
-  const fade = Math.min(out.length, Math.round(sr * 0.004));
-  for (let i = 0; i < fade; i++) out[out.length - 1 - i] *= i / fade;
+/** Scales a voice to a peak of 1, or to `energy` (its squares summed over a second) where takes must be equally loud. */
+function level(out: Float32Array, sr: number, energy = 0): void {
   let peak = 0;
   let sum = 0;
   for (let i = 0; i < out.length; i++) {
@@ -90,6 +80,18 @@ function render(c: BaseAudioContext, ms: number, fill: (out: Float32Array, sr: n
   }
   const by = energy ? Math.sqrt(sum / (sr * energy)) : peak;
   if (by > 0) for (let i = 0; i < out.length; i++) out[i] /= by;
+}
+
+/** Renders one voice and sets its level. */
+function render(c: BaseAudioContext, ms: number, fill: (out: Float32Array, sr: number) => void, energy = 0): AudioBuffer {
+  const sr = c.sampleRate;
+  const buf = c.createBuffer(1, Math.max(1, Math.round((sr * ms) / 1000)), sr);
+  const out = buf.getChannelData(0);
+  fill(out, sr);
+  // A 4 ms fade at the tail.
+  const fade = Math.min(out.length, Math.round(sr * 0.004));
+  for (let i = 0; i < fade; i++) out[out.length - 1 - i] *= i / fade;
+  level(out, sr, energy);
   return buf;
 }
 
@@ -130,56 +132,20 @@ function addClick(out: Float32Array, sr: number, click: Click, seed: number): vo
   }
 }
 
-/** One octave of a landing: its centre in Hz, its share of the energy in dB, and the time constant of its decay in ms. */
+/** One octave of a contact: its centre in Hz, its share of the energy in dB, and the time constant of its decay in ms. */
 type Octave = [hz: number, db: number, decay: number];
 
-interface Landing {
+interface Contact {
   octaves: Octave[];
-  /** Rise of the contact, ms: the softer the surface, the slower. */
+  /** Its rise, ms: the softer the surface, the slower. */
   rise: number;
-  /** The second, softer contact as the tile settles flat: ms after the first (every take moves it), and its level in dB. */
-  settle?: [ms: number, db: number];
   /** The short breath of the board after it, filtered noise: level in dB, time constant in ms, upper edge in Hz. */
   air: [db: number, ms: number, hz: number];
-  /** One seed per take, picked by measurement: close to the recordings, sharp, without a tone, and unlike each other. */
-  takes: number[];
+  seed: number;
 }
 
-/** A wooden tile on the wooden board: most of it between 1 and 4 kHz, gone in 15 ms, a dull trace of the board under it. */
-const PLACE: Landing = {
-  octaves: [
-    [180, -21, 9],
-    [360, -17, 7],
-    [720, -10, 5],
-    [1440, -4, 4.5],
-    [2880, -4, 3.5],
-    [5760, -15, 2.2],
-    [11500, -28, 1.2],
-  ],
-  rise: 0.3,
-  settle: [11, -9],
-  air: [-15, 16, 3000],
-  takes: [3729849, 4608858, 5115674, 4395045, 3531874],
-};
-
-/** The same tile set on the ledge: softer and duller. */
-const RACK: Landing = {
-  octaves: [
-    [180, -14, 7],
-    [360, -10, 6],
-    [720, -5, 5],
-    [1440, -5, 4],
-    [2880, -9, 3],
-    [5760, -19, 2],
-  ],
-  rise: 0.5,
-  settle: [7, -12],
-  air: [-16, 12, 2500],
-  takes: [2787488, 894847, 1813451, 3238871, 1979750],
-};
-
 /** A tile leaving the ledge: a light, thin tick. */
-const PICK: Landing = {
+const PICK: Contact = {
   octaves: [
     [1440, -11, 2.5],
     [2880, -5, 2],
@@ -188,11 +154,11 @@ const PICK: Landing = {
   ],
   rise: 0.4,
   air: [-8, 4, 6000],
-  takes: [7],
+  seed: 7,
 };
 
 /** The board itself, under the first tile of a committed word. */
-const BOARD: Landing = {
+const BOARD: Contact = {
   octaves: [
     [90, -7, 20],
     [180, -4, 14],
@@ -201,32 +167,33 @@ const BOARD: Landing = {
   ],
   rise: 1,
   air: [-20, 14, 900],
-  takes: [17],
+  seed: 17,
 };
 
-/** One contact: five resonances to the octave at random places and phases, heard together as the material, none as a note. */
-function addContact(out: Float32Array, sr: number, l: Landing, atMs: number, amp: number, rnd: () => number): void {
-  const from = Math.round((atMs * sr) / 1000);
+/** Five resonances to the octave at random places and phases, heard together as the material, none as a note. */
+function addContact(out: Float32Array, sr: number, l: Contact, rnd: () => number): void {
   const rise = Math.round((l.rise * sr) / 1000);
   for (const [hz, db, decay] of l.octaves) {
-    const share = amp * Math.sqrt(2000 / (decay * sr)); // the same energy whatever the decay
+    const share = Math.sqrt(2000 / (decay * sr)); // the same energy whatever the decay
     for (let k = -2; k <= 2; k++) {
       const f = hz * Math.pow(2, (k + 0.45 * rnd()) / 5);
       const phase = Math.PI / 2 + 0.9 * rnd(); // near the crest together, so the contact is sharp
-      ring(out, sr, from, f, decay, share * dbToGain(db + 4 * rnd()), phase, rise);
+      ring(out, sr, 0, f, decay, share * dbToGain(db + 4 * rnd()), phase, rise);
     }
   }
 }
 
-/** A small hard tile landing. */
-const landing = (c: BaseAudioContext, ms: number, l: Landing, seed: number) =>
+/** The loudness of a landing, as `energy`. */
+const LOUD = 0.0004;
+
+/** One hard contact and the breath after it. */
+const contact = (c: BaseAudioContext, ms: number, l: Contact) =>
   render(
     c,
     ms,
     (out, sr) => {
-      const rnd = noise(seed);
-      addContact(out, sr, l, 0, 1, rnd);
-      if (l.settle) addContact(out, sr, l, l.settle[0] * (1 + 0.4 * rnd()), dbToGain(l.settle[1] + 3 * rnd()), rnd);
+      const rnd = noise(l.seed);
+      addContact(out, sr, l, rnd);
       const [db, decay, hz] = l.air;
       const fall = Math.exp(-1000 / (decay * sr));
       const hi = lp(hz, sr);
@@ -243,8 +210,21 @@ const landing = (c: BaseAudioContext, ms: number, l: Landing, seed: number) =>
         env *= fall;
       }
     },
-    0.0004,
+    LOUD,
   );
+
+/** A recorded landing. The browser resamples it to the rate of the context as it plays. */
+function take(c: BaseAudioContext, code: string): AudioBuffer {
+  const bytes = atob(code);
+  const buf = c.createBuffer(1, bytes.length, TAKE_RATE);
+  const out = buf.getChannelData(0);
+  for (let i = 0; i < out.length; i++) {
+    const y = ((bytes.charCodeAt(i) << 24) >> 24) / 127;
+    out[i] = (Math.sign(y) * (Math.pow(256, Math.abs(y)) - 1)) / 255;
+  }
+  level(out, TAKE_RATE, LOUD);
+  return buf;
+}
 
 /** A wood block: inharmonic decaying modes plus a band-passed noise click. */
 const wood = (c: BaseAudioContext, ms: number, modes: Mode[], click: Click | null, seed: number) =>
@@ -253,13 +233,13 @@ const wood = (c: BaseAudioContext, ms: number, modes: Mode[], click: Click | nul
     if (click) addClick(out, sr, click, seed);
   });
 
-/** Renders every voice. */
+/** Makes every voice. */
 export function build(c: BaseAudioContext): Map<Voice, AudioBuffer> {
   const m = new Map<Voice, AudioBuffer>();
-  m.set('pick', landing(c, 20, PICK, PICK.takes[0]));
-  PLACE.takes.forEach((seed, i) => m.set(`place${i}`, landing(c, 70, PLACE, seed)));
-  RACK.takes.forEach((seed, i) => m.set(`rack${i}`, landing(c, 70, RACK, seed)));
-  m.set('thock', landing(c, 120, BOARD, BOARD.takes[0]));
+  m.set('pick', contact(c, 20, PICK));
+  PLACE_TAKES.forEach((code, i) => m.set(`place${i}`, take(c, code)));
+  RACK_TAKES.forEach((code, i) => m.set(`rack${i}`, take(c, code)));
+  m.set('thock', contact(c, 120, BOARD));
   // A muted low thud, never a buzzer: a 150 to 95 Hz sweep over 80 ms plus 20 ms of noise under 400 Hz.
   m.set(
     'invalid',
@@ -306,8 +286,8 @@ const NOTE = (hz: number) => hz / C5;
 
 /** Landings so far, board and ledge apart: with one count, four tiles recalled would bring the last board take round again. */
 const landed = { place: 0, rack: 0 };
-/** The next take of a landing, in turn. */
-const next = (of: 'place' | 'rack'): Voice => `${of}${landed[of]++ % TAKES}`;
+/** The next take of a landing, in turn, so a word of five tiles never repeats one sound. */
+const next = (of: 'place' | 'rack'): Voice => `${of}${landed[of]++ % (of === 'place' ? PLACE_TAKES : RACK_TAKES).length}`;
 
 export const recipes = {
   pick: (): Hit[] => [{ voice: 'pick', db: -34 }],
